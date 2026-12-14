@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wpdev;
+
+/**
+ * Loads and reads the configuration file.
+ *
+ * Search order: WPD_DEV_CONFIG env var, /etc/wpdev/config.php, <project>/config/config.php.
+ */
+final class Config
+{
+    public const VERSION = '0.4.0-m3';
+
+    private const DEFAULTS = [
+        'db' => [
+            'socket' => '/run/mysqld/mysqld.sock',
+            'name' => 'wpdev',
+            'user' => 'wpdev',
+            'pass' => '',
+        ],
+        'paths' => [
+            'webroot' => '/var/www/html',
+            'logs' => '/var/log/wpdev',
+            'backups' => '/var/backups/wpdev',
+            'apache_sites' => '/etc/apache2/sites-available',
+            'apachectl' => '/usr/sbin/apache2ctl',
+            'a2ensite' => '/usr/sbin/a2ensite',
+            'a2dissite' => '/usr/sbin/a2dissite',
+            'hosts' => '/etc/hosts',
+            'wp_cli' => '/usr/local/bin/wp',
+        ],
+        'web' => [
+            'base_url' => 'http://wpdev.test',
+        ],
+        'owner' => [
+            'user' => 'www-data',
+            'group' => 'www-data',
+        ],
+        'sites' => [
+            'domain_suffix' => 'test',
+            'php_version' => '8.5',
+        ],
+        'backups' => [
+            'retention_days' => 7,
+        ],
+    ];
+
+    /** @var array<string, mixed> */
+    private array $data;
+
+    /** @param array<string, mixed> $data */
+    public function __construct(array $data, private readonly string $source = '(array)')
+    {
+        $this->data = self::merge(self::DEFAULTS, $data);
+    }
+
+    public static function load(?string $path = null): self
+    {
+        $candidates = [];
+
+        if ($path !== null && $path !== '') {
+            $candidates[] = $path;
+        } elseif (getenv('WPD_DEV_CONFIG')) {
+            $candidates[] = (string) getenv('WPD_DEV_CONFIG');
+        }
+
+        $candidates[] = '/etc/wpdev/config.php';
+        $candidates[] = self::root() . '/config/config.php';
+
+        foreach ($candidates as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+
+            if (!is_readable($file)) {
+                throw new \RuntimeException("Cannot read {$file} (permission denied). Run this command with sudo.");
+            }
+
+            /** @var mixed $loaded */
+            $loaded = require $file;
+            if (!is_array($loaded)) {
+                throw new \RuntimeException("Config file {$file} did not return an array.");
+            }
+
+            return new self($loaded, $file);
+        }
+
+        throw new \RuntimeException(
+            'No config file found. Looked in: ' . implode(', ', $candidates) . '. Copy config/config.example.php.'
+        );
+    }
+
+    public function get(string $key, mixed $default = null): mixed
+    {
+        $node = $this->data;
+        foreach (explode('.', $key) as $part) {
+            if (!is_array($node) || !array_key_exists($part, $node)) {
+                return $default;
+            }
+            $node = $node[$part];
+        }
+
+        return $node;
+    }
+
+    public function source(): string
+    {
+        return $this->source;
+    }
+
+    public static function root(): string
+    {
+        return dirname(__DIR__);
+    }
+
+    /**
+     * @param array<string, mixed> $base
+     * @param array<string, mixed> $override
+     * @return array<string, mixed>
+     */
+    private static function merge(array $base, array $override): array
+    {
+        foreach ($override as $key => $value) {
+            if (is_array($value) && isset($base[$key]) && is_array($base[$key])) {
+                $base[$key] = self::merge($base[$key], $value);
+                continue;
+            }
+            $base[$key] = $value;
+        }
+
+        return $base;
+    }
+}

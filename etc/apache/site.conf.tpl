@@ -1,0 +1,22 @@
+# Managed by wpdev. Do not edit by hand; changes are lost.
+# Site: {{slug}} (PHP {{php}})
+<VirtualHost *:80>
+    ServerName {{domain}}
+    DocumentRoot {{path}}
+
+    <Directory {{path}}>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+        DirectoryIndex index.php
+    </Directory>
+
+    # Logs live in the site folder, next to the WordPress files.
+    ErrorLog {{path}}/logs/error.log
+    CustomLog {{path}}/logs/access.log combined
+
+    # The log folder is inside the web root. Keep it off the browser.
+    <Directory {{path}}/logs>
+        Require all denied
+    </Directory>
+</VirtualHost>

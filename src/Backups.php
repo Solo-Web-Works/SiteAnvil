@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wpdev;
+
+use PDO;
+use Wpdev\Support\Logger;
+
+/**
+ * The backups table: one row per backup, made of a file archive and a database dump.
+ */
+final class Backups
+{
+    public function __construct(private readonly PDO $pdo) {}
+
+    public function add(int $instanceId, string $dir, string $filesPath, string $dbPath, int $sizeBytes, string $label = ''): int
+    {
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO backups (instance_id, path, files_path, db_path, size_bytes, label)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([$instanceId, $dir, $filesPath, $dbPath, $sizeBytes, $label]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function forInstance(int $instanceId, int $limit = 30): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM backups WHERE instance_id = ? ORDER BY id DESC LIMIT ?');
+        $stmt->bindValue(1, $instanceId, PDO::PARAM_INT);
+        $stmt->bindValue(2, max(1, $limit), PDO::PARAM_INT);
+        $stmt->execute();
+
+        /** @var list<array<string, mixed>> */
+        return $stmt->fetchAll();
+    }
+
+    /** @return array<string, mixed>|null */
+    public function find(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM backups WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+
+        return $row === false ? null : $row;
+    }
+
+    /** Find one backup of a site by its archive name, with or without ".tar.gz". */
+    public function forFile(int $instanceId, string $name): ?array
+    {
+        $wanted = basename($name);
+
+        if (!str_ends_with($wanted, '.tar.gz')) {
+            $wanted .= '.tar.gz';
+        }
+
+        foreach ($this->forInstance($instanceId, 500) as $row) {
+            if (basename((string) $row['files_path']) === $wanted) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function all(): array
+    {
+        /** @var list<array<string, mixed>> */
+        return $this->pdo->query('SELECT * FROM backups ORDER BY id')->fetchAll();
+    }
+
+    /**
+     * Remove backups that are older than the retention days, and rows whose files are gone.
+     *
+     * @return list<string> What was removed, for the log.
+     */
+    public function prune(Config $config, Logger $log): array
+    {
+        $days = max(1, (int) $config->get('backups.retention_days', 7));
+        $cutoff = date('Y-m-d H:i:s', time() - $days * 86400);
+        $removed = [];
+
+        foreach ($this->all() as $row) {
+            $expired = (string) $row['created_at'] < $cutoff;
+            $missing = !is_file((string) $row['files_path']) || !is_file((string) $row['db_path']);
+
+            if (!$expired && !$missing) {
+                continue;
+            }
+
+            $this->removeRow($row, $removed, $log);
+        }
+
+        return $removed;
+    }
+
+    public function remove(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM backups WHERE id = ?')->execute([$id]);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param list<string> $removed
+     */
+    private function removeRow(array $row, array &$removed, Logger $log): void
+    {
+        foreach (['files_path', 'db_path'] as $key) {
+            $file = (string) ($row[$key] ?? '');
+
+            if ($file !== '' && is_file($file) && !@unlink($file)) {
+                $log->warn("Cannot remove {$file}. The backup row is kept.");
+
+                return;
+            }
+        }
+
+        $dir = (string) ($row['path'] ?? '');
+        if ($dir !== '' && is_dir($dir) && !(new \FilesystemIterator($dir))->valid()) {
+            @rmdir($dir);
+        }
+
+        $this->remove((int) $row['id']);
+        $removed[] = 'backup #' . $row['id'] . ' (' . basename((string) $row['files_path']) . ')';
+    }
+}

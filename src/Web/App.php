@@ -1,0 +1,708 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wpdev\Web;
+
+use PDO;
+use Wpdev\Backups;
+use Wpdev\Config;
+use Wpdev\Instances;
+use Wpdev\JobQueue;
+use Wpdev\Site\Rules;
+use Wpdev\Support\LogTail;
+
+/**
+ * The control plane web app. It runs as www-data, reads the state database and
+ * writes job rows. It never touches Apache, MariaDB or the file system itself.
+ */
+final class App
+{
+    private const MAX_LOGIN_FAILS = 5;
+    private const LOGIN_LOCK_SECONDS = 300;
+
+    public function __construct(
+        private readonly Config $config,
+        private readonly PDO $pdo,
+        private readonly Session $session
+    ) {}
+
+    public function handle(): void
+    {
+        $this->securityHeaders();
+
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $path = $this->path();
+
+        if ($path === '/login') {
+            $method === 'POST' ? $this->loginPost() : $this->loginForm();
+            return;
+        }
+
+        if ($path === '/logout') {
+            $this->logout($method);
+            return;
+        }
+
+        if ($this->currentUserId() === null) {
+            // Save only real pages. A missing file, such as /favicon.ico, must
+            // not become the page to open after sign-in.
+            if ($this->isPage($path)) {
+                $this->session->set('intended', $path);
+            }
+
+            $this->redirect('/login');
+            return;
+        }
+
+        if ($path === '/') {
+            $this->dashboard();
+            return;
+        }
+
+        if ($path === '/account/password') {
+            $method === 'POST' ? $this->accountPassword() : $this->redirect('/account');
+            return;
+        }
+
+        if ($path === '/account') {
+            $this->account();
+            return;
+        }
+
+        if ($path === '/sites') {
+            $method === 'POST' ? $this->siteCreate() : $this->redirect('/');
+            return;
+        }
+
+        if ($path === '/sites/new') {
+            $this->siteNew();
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/delete$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->siteDelete($m[1]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/backup$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->siteBackup($m[1]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/restore$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->siteRestore($m[1]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})$#', $path, $m) === 1) {
+            $this->siteShow($m[1]);
+            return;
+        }
+
+        if ($path === '/jobs') {
+            $this->jobList();
+            return;
+        }
+
+        if (preg_match('#^/jobs/(\d+)\.json$#', $path, $m) === 1) {
+            $this->jobJson((int) $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/jobs/(\d+)$#', $path, $m) === 1) {
+            $this->jobShow((int) $m[1]);
+            return;
+        }
+
+        $this->notFound();
+    }
+
+    private function securityHeaders(): void
+    {
+        header('X-Frame-Options: DENY');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: no-referrer');
+        header("Content-Security-Policy: default-src 'self'; form-action 'self'; frame-ancestors 'none'");
+    }
+
+    private function path(): string
+    {
+        $path = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+        $path = is_string($path) ? $path : '/';
+        $path = '/' . trim($path, '/');
+
+        return $path === '/' ? '/' : rtrim($path, '/');
+    }
+
+    private function redirect(string $to, int $status = 303): void
+    {
+        header('Location: ' . $to, true, $status);
+    }
+
+    /** True for app pages that can be opened after sign-in. */
+    private function isPage(string $path): bool
+    {
+        return $path === '/jobs'
+            || $path === '/account'
+            || $path === '/sites/new'
+            || preg_match('#^/sites/[a-z0-9-]{1,64}$#', $path) === 1
+            || preg_match('#^/jobs/\d+$#', $path) === 1;
+    }
+
+    /* ---------------------------------------------------------------- login */
+
+    private function loginForm(string $error = '', int $status = 200): void
+    {
+        if ($this->currentUserId() !== null) {
+            $this->redirect('/');
+            return;
+        }
+
+        $users = new Users($this->pdo);
+
+        $this->render('login', [
+            'title' => 'Sign in',
+            'error' => $error,
+            'hasUsers' => $users->count() > 0,
+        ], $status);
+    }
+
+    private function loginPost(): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->loginForm('Your session expired. Try again.', 400);
+            return;
+        }
+
+        $lock = $this->loginLock();
+
+        if ($lock !== null) {
+            $this->loginForm($lock, 429);
+            return;
+        }
+
+        $username = trim((string) ($_POST['username'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+        $users = new Users($this->pdo);
+        $user = $username === '' ? null : $users->find($username);
+
+        if ($user === null || !password_verify($password, (string) $user['password_hash'])) {
+            $fails = (int) $this->session->get('login_fails', 0) + 1;
+
+            if ($fails <= 1) {
+                $this->session->set('login_fails_at', time());
+            }
+
+            $this->session->set('login_fails', $fails);
+            $this->loginForm('Wrong user name or password.', 401);
+            return;
+        }
+
+        $this->session->forget('login_fails');
+        $this->session->forget('login_fails_at');
+        $users->touchLogin((int) $user['id']);
+        $this->session->login((int) $user['id'], (string) $user['username']);
+        $this->session->flash('Signed in as ' . $user['username'] . '.', 'ok');
+
+        $intended = $this->session->get('intended');
+        $this->session->forget('intended');
+
+        $this->redirect(is_string($intended) && str_starts_with($intended, '/') ? $intended : '/');
+    }
+
+    private function loginLock(): ?string
+    {
+        $fails = (int) $this->session->get('login_fails', 0);
+        $since = (int) $this->session->get('login_fails_at', 0);
+
+        if ($fails < self::MAX_LOGIN_FAILS || $since === 0) {
+            return null;
+        }
+
+        $elapsed = time() - $since;
+
+        if ($elapsed >= self::LOGIN_LOCK_SECONDS) {
+            $this->session->forget('login_fails');
+            $this->session->forget('login_fails_at');
+
+            return null;
+        }
+
+        return 'Too many tries. Wait about ' . (int) ceil((self::LOGIN_LOCK_SECONDS - $elapsed) / 60) . ' minute(s).';
+    }
+
+    private function logout(string $method): void
+    {
+        if ($method !== 'POST') {
+            $this->redirect('/');
+            return;
+        }
+
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        $this->session->logout();
+        header('Location: /login', true, 303);
+    }
+
+    private function currentUserId(): ?int
+    {
+        $id = $this->session->userId();
+
+        if ($id === null) {
+            return null;
+        }
+
+        if ((new Users($this->pdo))->findById($id) === null) {
+            $this->session->logout();
+
+            return null;
+        }
+
+        return $id;
+    }
+
+    /* -------------------------------------------------------------- account */
+
+    private function account(): void
+    {
+        $this->renderAccount();
+    }
+
+    /** @param list<string> $errors */
+    private function renderAccount(array $errors = [], int $status = 200): void
+    {
+        $this->render('account', [
+            'title' => 'Account',
+            'username' => (string) $this->session->userName(),
+            'errors' => $errors,
+        ], $status);
+    }
+
+    private function accountPassword(): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/account');
+            return;
+        }
+
+        $id = $this->currentUserId();
+        $user = $id === null ? null : (new Users($this->pdo))->findById($id);
+
+        if ($user === null) {
+            $this->session->flash('Your user is gone. Sign in again.', 'error');
+            $this->redirect('/login');
+            return;
+        }
+
+        $current = (string) ($_POST['current_password'] ?? '');
+        $new = (string) ($_POST['new_password'] ?? '');
+        $confirm = (string) ($_POST['confirm_password'] ?? '');
+        $errors = [];
+
+        if (!password_verify($current, (string) $user['password_hash'])) {
+            $errors[] = 'The current password is wrong.';
+        }
+
+        try {
+            $new = Rules::password($new);
+        } catch (\RuntimeException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        if ($errors === [] && $new !== $confirm) {
+            $errors[] = 'The two new passwords are not the same.';
+        }
+
+        if ($errors === [] && hash_equals($current, $new)) {
+            $errors[] = 'The new password is the same as the current password.';
+        }
+
+        if ($errors !== []) {
+            $this->renderAccount($errors, 422);
+            return;
+        }
+
+        (new Users($this->pdo))->setPassword((int) $user['id'], $new);
+        $this->session->flash('Password changed. Use it the next time you sign in.', 'ok');
+        $this->redirect('/account');
+    }
+
+    /* ---------------------------------------------------------------- sites */
+
+    private function dashboard(): void
+    {
+        $sites = (new Instances($this->pdo))->all();
+        $jobs = (new JobQueue($this->pdo))->recent(10);
+
+        $this->render('dashboard', [
+            'title' => 'Sites',
+            'sites' => $sites,
+            'jobs' => $jobs,
+        ]);
+    }
+
+    private function siteNew(): void
+    {
+        $this->render('site_form', [
+            'title' => 'New site',
+            'errors' => [],
+            'values' => [
+                'slug' => '',
+                'admin_user' => 'admin',
+                'admin_email' => '',
+                'plugins' => '',
+                'php_version' => (string) $this->config->get('sites.php_version'),
+            ],
+            'suffix' => (string) $this->config->get('sites.domain_suffix'),
+        ]);
+    }
+
+    private function siteCreate(): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/new');
+            return;
+        }
+
+        $values = [
+            'slug' => trim((string) ($_POST['slug'] ?? '')),
+            'admin_user' => trim((string) ($_POST['admin_user'] ?? 'admin')),
+            'admin_email' => trim((string) ($_POST['admin_email'] ?? '')),
+            'plugins' => trim((string) ($_POST['plugins'] ?? '')),
+            'php_version' => trim((string) ($_POST['php_version'] ?? $this->config->get('sites.php_version'))),
+        ];
+
+        $errors = [];
+        $slug = '';
+        $adminUser = 'admin';
+        $email = null;
+        $php = (string) $this->config->get('sites.php_version');
+        $plugins = [];
+
+        try {
+            $slug = Rules::slug($values['slug']);
+        } catch (\RuntimeException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        try {
+            $adminUser = Rules::adminUser($values['admin_user']);
+        } catch (\RuntimeException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        if ($values['admin_email'] !== '') {
+            try {
+                $email = Rules::email($values['admin_email']);
+            } catch (\RuntimeException $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        try {
+            $php = Rules::phpVersion($values['php_version']);
+        } catch (\RuntimeException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        try {
+            $plugins = Rules::plugins($this->splitList($values['plugins']));
+        } catch (\RuntimeException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        if ($slug !== '') {
+            $queue = new JobQueue($this->pdo);
+
+            if ((new Instances($this->pdo))->find($slug) !== null) {
+                $errors[] = "A site named '{$slug}' already exists.";
+            } elseif ($queue->hasPendingCreate($slug)) {
+                $errors[] = "A create job for '{$slug}' is already queued or running.";
+            }
+        }
+
+        if ($errors !== []) {
+            $this->render('site_form', [
+                'title' => 'New site',
+                'errors' => $errors,
+                'values' => $values,
+                'suffix' => (string) $this->config->get('sites.domain_suffix'),
+            ], 422);
+
+            return;
+        }
+
+        $payload = [
+            'slug' => $slug,
+            'admin_user' => $adminUser,
+            'php_version' => $php,
+            'plugins' => $plugins,
+        ];
+
+        if ($email !== null) {
+            $payload['admin_email'] = $email;
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue('create_site', $payload);
+        $this->session->flash("Create job #{$id} is queued for '{$slug}'. The worker starts it in a moment.", 'ok');
+        $this->redirect('/jobs/' . $id);
+    }
+
+    private function siteShow(string $slug): void
+    {
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->notFound();
+
+            return;
+        }
+
+        $this->render('site_show', [
+            'title' => (string) $site['slug'],
+            'site' => $site,
+            'backups' => (new Backups($this->pdo))->forInstance((int) $site['id'], 30),
+            'jobs' => (new JobQueue($this->pdo))->forInstance((int) $site['id'], 10),
+        ]);
+    }
+
+    private function siteDelete(string $slug): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        if (($_POST['confirm'] ?? '') !== 'yes') {
+            $this->session->flash('Tick the confirm box to delete a site.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $keepFiles = !empty($_POST['keep_files']);
+        $keepDb = !empty($_POST['keep_db']);
+
+        $id = (new JobQueue($this->pdo))->enqueue('delete_site', [
+            'slug' => $slug,
+            'keep_files' => $keepFiles,
+            'keep_db' => $keepDb,
+        ]);
+
+        $this->session->flash("Delete job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
+    }
+
+    private function siteBackup(string $slug): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue('backup_site', ['slug' => $slug], (int) $site['id']);
+
+        $this->session->flash("Backup job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
+    }
+
+    private function siteRestore(string $slug): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        if (($_POST['confirm'] ?? '') !== 'yes') {
+            $this->session->flash('Tick the confirm box to restore a backup.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $backupId = (int) ($_POST['backup_id'] ?? 0);
+        $backup = $backupId > 0 ? (new Backups($this->pdo))->find($backupId) : null;
+
+        if ($backup === null || (int) $backup['instance_id'] !== (int) $site['id']) {
+            $this->session->flash('That backup does not belong to this site.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $as = trim((string) ($_POST['as'] ?? ''));
+        $payload = ['slug' => $slug, 'backup_id' => $backupId];
+
+        if ($as !== '') {
+            try {
+                $as = Rules::slug($as);
+            } catch (\RuntimeException $e) {
+                $this->session->flash($e->getMessage(), 'error');
+                $this->redirect('/sites/' . $slug);
+                return;
+            }
+
+            if ($as !== $slug) {
+                if ((new Instances($this->pdo))->find($as) !== null) {
+                    $this->session->flash("A site named '{$as}' already exists.", 'error');
+                    $this->redirect('/sites/' . $slug);
+                    return;
+                }
+
+                $payload['as'] = $as;
+            }
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue('restore_site', $payload, (int) $site['id']);
+
+        $this->session->flash("Restore job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
+    }
+
+    /* ----------------------------------------------------------------- jobs */
+
+    private function jobList(): void
+    {
+        $this->render('jobs', [
+            'title' => 'Jobs',
+            'jobs' => (new JobQueue($this->pdo))->recent(50),
+        ]);
+    }
+
+    private function jobShow(int $id): void
+    {
+        $job = (new JobQueue($this->pdo))->find($id);
+
+        if ($job === null) {
+            $this->notFound();
+
+            return;
+        }
+
+        $instance = null;
+        if (!empty($job['instance_id'])) {
+            $instance = (new Instances($this->pdo))->find((string) $job['instance_id']);
+        }
+
+        $status = (string) $job['status'];
+
+        $this->render('job_show', [
+            'title' => 'Job #' . $id,
+            'job' => $job,
+            'instance' => $instance,
+            'log' => $this->jobLog($job),
+            'polling' => $status === 'queued' || $status === 'running',
+        ]);
+    }
+
+    private function jobJson(int $id): void
+    {
+        $job = (new JobQueue($this->pdo))->find($id);
+
+        if ($job === null) {
+            $this->json(['error' => 'not found'], 404);
+
+            return;
+        }
+
+        $status = (string) $job['status'];
+
+        $this->json([
+            'id' => (int) $job['id'],
+            'type' => (string) $job['type'],
+            'status' => $status,
+            'finished' => $status === 'ok' || $status === 'error',
+            'error' => $job['error'],
+            'log' => $this->jobLog($job),
+        ]);
+    }
+
+    /** @param array<string, mixed> $job */
+    private function jobLog(array $job): string
+    {
+        return LogTail::read(
+            isset($job['log_path']) ? (string) $job['log_path'] : null,
+            $this->logDir() . '/jobs',
+            300
+        );
+    }
+
+    private function logDir(): string
+    {
+        return rtrim((string) $this->config->get('paths.logs'), '/');
+    }
+
+    /* --------------------------------------------------------------- output */
+
+    /** @param array<string, mixed> $data */
+    private function render(string $view, array $data = [], int $status = 200): void
+    {
+        http_response_code($status);
+        header('Content-Type: text/html; charset=utf-8');
+
+        $data['view'] = $view;
+        $data['flashes'] = $this->session->takeFlashes();
+        $data['currentUser'] = $this->session->userName();
+        $data['csrf'] = $this->session->csrf();
+        $data['version'] = Config::VERSION;
+        $data['logDir'] = $this->logDir();
+
+        extract($data, EXTR_SKIP);
+
+        require Config::root() . '/views/layout.php';
+    }
+
+    /** @param array<string, mixed> $data */
+    private function json(array $data, int $status = 200): void
+    {
+        http_response_code($status);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+
+        echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    private function notFound(): void
+    {
+        $this->render('notfound', ['title' => 'Not found'], 404);
+    }
+
+    /** @return list<string> */
+    private function splitList(string $text): array
+    {
+        $parts = preg_split('/[\s,]+/', $text, -1, PREG_SPLIT_NO_EMPTY);
+
+        return $parts === false ? [] : array_values($parts);
+    }
+}

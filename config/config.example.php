@@ -1,0 +1,47 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Copy this file to /etc/wpdev/config.php (preferred) or config/config.php (local).
+ * install/install.sh does the copy and fills in the database password.
+ */
+
+return [
+    'db' => [
+        'socket' => '/run/mysqld/mysqld.sock',
+        'name' => 'wpdev',
+        'user' => 'wpdev',
+        'pass' => '__DB_PASS__',
+    ],
+
+    'paths' => [
+        'webroot' => '/var/www/html',
+        'logs' => '/var/log/wpdev',
+        'backups' => '/var/backups/wpdev',
+        'apache_sites' => '/etc/apache2/sites-available',
+        'apachectl' => '/usr/sbin/apache2ctl',
+        'a2ensite' => '/usr/sbin/a2ensite',
+        'a2dissite' => '/usr/sbin/a2dissite',
+        'hosts' => '/etc/hosts',
+        'wp_cli' => '/usr/local/bin/wp',
+    ],
+
+    'web' => [
+        'base_url' => 'http://wpdev.test',
+    ],
+
+    'owner' => [
+        'user' => 'www-data',
+        'group' => 'www-data',
+    ],
+
+    'sites' => [
+        'domain_suffix' => 'test',
+        'php_version' => '8.5',
+    ],
+
+    'backups' => [
+        'retention_days' => 7,
+    ],
+];
