@@ -105,6 +105,55 @@ final class Rules
      */
     public static function plugins(mixed $value): array
     {
+        return self::items('plugin', $value);
+    }
+
+    /** Bulk item kind: plugin or theme. */
+    public static function kind(mixed $value): string
+    {
+        $kind = is_string($value) ? strtolower(trim($value)) : '';
+
+        if ($kind !== 'plugin' && $kind !== 'theme') {
+            throw new \RuntimeException("Unknown item kind. Use 'plugin' or 'theme'.");
+        }
+
+        return $kind;
+    }
+
+    public const PLUGIN_ACTIONS = ['install', 'activate', 'deactivate', 'update', 'remove'];
+    public const THEME_ACTIONS = ['install', 'activate', 'remove'];
+
+    /** WP-CLI verb for a bulk action. Removal uses the WP-CLI delete command. */
+    public static function wpAction(string $action): string
+    {
+        return $action === 'remove' ? 'delete' : $action;
+    }
+
+    /** Allowed actions for a plugin or theme bulk run. */
+    public static function action(string $kind, mixed $value): string
+    {
+        $allowed = $kind === 'theme' ? self::THEME_ACTIONS : self::PLUGIN_ACTIONS;
+        $action = is_string($value) ? strtolower(trim($value)) : '';
+
+        if (!in_array($action, $allowed, true)) {
+            throw new \RuntimeException(
+                ucfirst($kind) . " action must be one of: " . implode(', ', $allowed) . '.'
+            );
+        }
+
+        return $action;
+    }
+
+    /**
+     * Plugin or theme slugs from wordpress.org. They must not look like a CLI flag.
+     *
+     * @return list<string>
+     */
+    public static function items(string $kind, mixed $value): array
+    {
+        $label = $kind === 'theme' ? 'theme' : 'plugin';
+        $example = $kind === 'theme' ? 'twentytwentyfour' : 'classic-editor';
+
         if ($value === null || $value === []) {
             return [];
         }
@@ -114,7 +163,9 @@ final class Rules
 
         foreach ($list as $item) {
             if (!is_string($item) || !preg_match('/^[a-z0-9][a-z0-9-_.]{0,99}$/i', trim($item))) {
-                throw new \RuntimeException('Invalid plugin name. Use a wordpress.org plugin slug like "classic-editor".');
+                throw new \RuntimeException(
+                    'Invalid ' . $label . ' name. Use a wordpress.org ' . $label . ' slug like "' . $example . '".'
+                );
             }
             $out[] = strtolower(trim($item));
         }

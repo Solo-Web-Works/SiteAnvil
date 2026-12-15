@@ -6,6 +6,7 @@ namespace Wpdev\Web;
 
 use PDO;
 use Wpdev\Backups;
+use Wpdev\Bulk;
 use Wpdev\Config;
 use Wpdev\Instances;
 use Wpdev\JobQueue;
@@ -80,6 +81,21 @@ final class App
             return;
         }
 
+        if ($path === '/bulk') {
+            $method === 'POST' ? $this->bulkSubmit() : $this->bulkForm();
+            return;
+        }
+
+        if (preg_match('#^/bulk/(\d+)\.json$#', $path, $m) === 1) {
+            $this->bulkJson((int) $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/bulk/(\d+)$#', $path, $m) === 1) {
+            $this->bulkShow((int) $m[1]);
+            return;
+        }
+
         if (preg_match('#^/sites/([a-z0-9-]{1,64})/delete$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteDelete($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
@@ -146,8 +162,10 @@ final class App
         return $path === '/jobs'
             || $path === '/account'
             || $path === '/sites/new'
+            || $path === '/bulk'
             || preg_match('#^/sites/[a-z0-9-]{1,64}$#', $path) === 1
-            || preg_match('#^/jobs/\d+$#', $path) === 1;
+            || preg_match('#^/jobs/\d+$#', $path) === 1
+            || preg_match('#^/bulk/\d+$#', $path) === 1;
     }
 
     /* ---------------------------------------------------------------- login */
@@ -590,6 +608,159 @@ final class App
         $this->redirect('/jobs/' . $id);
     }
 
+    /* ----------------------------------------------------------------- bulk */
+
+    /**
+     * @param list<string> $errors
+     * @param array{kind: string, action: string, items: string, sites: list<string>} $values
+     */
+    private function bulkForm(array $errors = [], array $values = [], int $status = 200): void
+    {
+        $sites = array_values(array_filter(
+            (new Instances($this->pdo))->all(),
+            static fn (array $site): bool => (string) $site['status'] === 'running'
+        ));
+
+        if ($values === []) {
+            $values = ['kind' => 'plugin', 'action' => 'install', 'items' => '', 'sites' => []];
+        }
+
+        $this->render('bulk_form', [
+            'title' => 'Bulk plugins and themes',
+            'sites' => $sites,
+            'errors' => $errors,
+            'values' => $values,
+            'runs' => (new Bulk($this->pdo))->recentRuns(10),
+        ], $status);
+    }
+
+    private function bulkSubmit(): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/bulk');
+            return;
+        }
+
+        $values = [
+            'kind' => trim((string) ($_POST['kind'] ?? 'plugin')),
+            'action' => trim((string) ($_POST['action'] ?? '')),
+            'items' => trim((string) ($_POST['items'] ?? '')),
+            'sites' => array_values(array_filter((array) ($_POST['sites'] ?? []), 'is_string')),
+        ];
+
+        $errors = [];
+        $kind = 'plugin';
+        $action = '';
+        $items = [];
+        $sites = [];
+
+        try {
+            $kind = Rules::kind($values['kind']);
+        } catch (\RuntimeException $e) {
+            $errors[] = $e->getMessage();
+        }
+
+        if ($errors === []) {
+            try {
+                $action = Rules::action($kind, $values['action']);
+            } catch (\RuntimeException $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        if ($errors === []) {
+            try {
+                $items = Rules::items($kind, $this->splitList($values['items']));
+
+                if ($items === []) {
+                    $errors[] = 'Give at least one ' . $kind . ' name.';
+                } elseif (count($items) > Bulk::MAX_ITEMS) {
+                    $errors[] = 'Use at most ' . Bulk::MAX_ITEMS . ' ' . $kind . 's in one run.';
+                }
+            } catch (\RuntimeException $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        if ($values['sites'] === []) {
+            $errors[] = 'Choose at least one site.';
+        } elseif (count($values['sites']) > Bulk::MAX_SITES) {
+            $errors[] = 'Choose at most ' . Bulk::MAX_SITES . ' sites in one run.';
+        } else {
+            $instances = new Instances($this->pdo);
+
+            foreach (array_values(array_unique($values['sites'])) as $slug) {
+                $site = $instances->find($slug);
+
+                if ($site === null) {
+                    $errors[] = "Site '{$slug}' does not exist.";
+                    continue;
+                }
+
+                if ((string) $site['status'] !== 'running') {
+                    $errors[] = "Site '{$slug}' is not running (status: " . (string) $site['status'] . ').';
+                    continue;
+                }
+
+                $sites[] = $slug;
+            }
+        }
+
+        if ($errors !== []) {
+            $this->bulkForm($errors, $values, 422);
+            return;
+        }
+
+        try {
+            $runId = (new Bulk($this->pdo))->queue($kind, $action, $items, $sites);
+        } catch (\RuntimeException $e) {
+            $this->bulkForm([$e->getMessage()], $values, 422);
+            return;
+        }
+
+        $count = count($sites);
+        $this->session->flash("Bulk run #{$runId} is queued: {$count} job(s), one per site.", 'ok');
+        $this->redirect('/bulk/' . $runId);
+    }
+
+    private function bulkShow(int $id): void
+    {
+        $bulk = new Bulk($this->pdo);
+        $run = $bulk->findRun($id);
+
+        if ($run === null) {
+            $this->notFound();
+            return;
+        }
+
+        $items = json_decode((string) $run['items'], true);
+        $items = is_array($items) ? array_values(array_map('strval', $items)) : [];
+
+        $this->render('bulk_show', [
+            'title' => 'Bulk run #' . $id,
+            'run' => $run,
+            'items' => $items,
+            'groups' => $bulk->grouped($id),
+            'polling' => !$bulk->isFinished($id),
+        ]);
+    }
+
+    private function bulkJson(int $id): void
+    {
+        $bulk = new Bulk($this->pdo);
+
+        if ($bulk->findRun($id) === null) {
+            $this->json(['error' => 'not found'], 404);
+            return;
+        }
+
+        $this->json([
+            'id' => $id,
+            'finished' => $bulk->isFinished($id),
+        ]);
+    }
+
     /* ----------------------------------------------------------------- jobs */
 
     private function jobList(): void
@@ -612,7 +783,7 @@ final class App
 
         $instance = null;
         if (!empty($job['instance_id'])) {
-            $instance = (new Instances($this->pdo))->find((string) $job['instance_id']);
+            $instance = (new Instances($this->pdo))->findById((int) $job['instance_id']);
         }
 
         $status = (string) $job['status'];

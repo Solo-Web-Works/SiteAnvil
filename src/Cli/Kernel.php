@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Wpdev\Cli;
 
 use Wpdev\Backups;
+use Wpdev\Bulk;
 use Wpdev\Config;
 use Wpdev\Db;
 use Wpdev\Instances;
@@ -41,6 +42,8 @@ final class Kernel
             'restore' => $this->restore($args),
             'backups' => $this->backups($args),
             'backup:prune' => $this->backupPrune(),
+            'plugin' => $this->itemCommand('plugin', $args),
+            'theme' => $this->itemCommand('theme', $args),
             'user:create' => $this->userCreate($args),
             'user:passwd' => $this->userPasswd($args),
             'user:list' => $this->userList(),
@@ -68,6 +71,8 @@ final class Kernel
           restore NAME ID   Put a backup back. --as=other builds a new site from it.
           backups NAME      List the backups of one site.
           backup:prune      Remove backups older than the retention days.
+          plugin ACTION SITE ITEM...  Install, activate, deactivate, update or remove plugins on one site.
+          theme ACTION SITE ITEM...   Install, activate or remove themes on one site.
           job:list [n]      Show the last n jobs (default 20).
           job:show ID       Show one job and the end of its log.
           job:ping          Queue a ping job. The worker runs it.
@@ -91,6 +96,15 @@ final class Kernel
           backup blog --label="before plugin test"
           restore blog 4
           restore blog blog-20261214-101500 --as=blog-old
+
+        Bulk plugins and themes:
+          plugin install blog classic-editor
+          plugin activate blog classic-editor --no-wait
+          theme install blog twentytwentyfour
+          Plugin actions: install, activate, deactivate, update, remove.
+          Theme actions: install, activate, remove.
+          Remove deletes the plugin or theme files. An active theme is not deleted.
+          For many sites at once, use the web page: http://wpdev.test/bulk
 
         Examples:
           wpdev doctor
@@ -715,6 +729,83 @@ final class Kernel
         }
 
         return 0;
+    }
+
+    /**
+     * One plugin or theme action on one site. Items run one by one; a failed item does not stop the rest.
+     *
+     * @param list<string> $args
+     */
+    private function itemCommand(string $kind, array $args): int
+    {
+        $wait = true;
+        $pos = [];
+
+        foreach ($args as $arg) {
+            if ($arg === '--no-wait') {
+                $wait = false;
+            } elseif (str_starts_with($arg, '--')) {
+                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+
+                return 2;
+            } else {
+                $pos[] = $arg;
+            }
+        }
+
+        $action = $pos[0] ?? '';
+        $slug = $pos[1] ?? '';
+        $items = array_slice($pos, 2);
+
+        try {
+            $action = Rules::action($kind, $action);
+            $slug = Rules::slug($slug);
+            $items = Rules::items($kind, $items);
+
+            if ($items === []) {
+                throw new \RuntimeException("Give at least one {$kind}: wpdev {$kind} {$action} {$slug} <name>");
+            }
+        } catch (\RuntimeException $e) {
+            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+
+            return 2;
+        }
+
+        try {
+            $pdo = Db::connect($this->config);
+            $runId = (new Bulk($pdo))->queue($kind, $action, $items, [$slug]);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        $jobIds = (new Bulk($pdo))->jobIds($runId);
+
+        echo "Queued bulk run #{$runId} for '{$slug}': {$kind} {$action} " . implode(', ', $items) . PHP_EOL;
+
+        foreach ($jobIds as $jobId) {
+            echo "Job #{$jobId}." . PHP_EOL;
+        }
+
+        if (!$wait) {
+            echo 'Follow it with: wpdev job:show ' . ($jobIds[0] ?? 0) . PHP_EOL;
+
+            return 0;
+        }
+
+        $queue = new JobQueue($pdo);
+        $status = 0;
+
+        foreach ($jobIds as $jobId) {
+            if ($this->waitForJob($queue, $jobId, 1800) !== 0) {
+                $status = 1;
+            }
+        }
+
+        echo 'Result table: ' . rtrim((string) $this->config->get('web.base_url'), '/') . '/bulk/' . $runId . PHP_EOL;
+
+        return $status;
     }
 
     /** @param array<string, mixed> $payload */

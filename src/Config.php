@@ -11,7 +11,7 @@ namespace Wpdev;
  */
 final class Config
 {
-    public const VERSION = '0.4.0-m3';
+    public const VERSION = '0.5.0-m4';
 
     private const DEFAULTS = [
         'db' => [

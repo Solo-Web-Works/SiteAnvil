@@ -220,6 +220,38 @@ h2 { font-size: 1.15rem; margin: 2rem 0 .75rem; }
     align-items: baseline;
 }
 
+.form select {
+    display: block;
+    margin-top: .35rem;
+    padding: .45rem .6rem;
+    border: 1px solid var(--field-line);
+    border-radius: 4px;
+    background: var(--field);
+    color: var(--ink);
+    font: inherit;
+}
+
+.form fieldset {
+    border: 1px solid var(--line);
+    padding: .6rem .75rem;
+    margin: 0 0 1rem;
+}
+
+.form fieldset legend { font-weight: 600; padding: 0 .3rem; }
+.form fieldset label.check { display: inline-flex; margin: 0 1rem .35rem 0; }
+
+.bulk-forms {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    gap: 1.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.bulk-forms .card h2 { margin-top: 0; }
+
+.scroll { overflow-x: auto; }
+.scroll .grid td .err { margin-top: .3rem; }
+
 .hint { display: block; font-weight: 400; color: var(--muted); font-size: .85rem; margin-top: .25rem; }
 .optional { color: var(--muted); font-weight: 400; font-size: .85rem; }
 

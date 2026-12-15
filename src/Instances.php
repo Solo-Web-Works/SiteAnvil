@@ -23,6 +23,16 @@ final class Instances
         return $row === false ? null : $row;
     }
 
+    /** @return array<string, mixed>|null */
+    public function findById(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM instances WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+
+        return $row === false ? null : $row;
+    }
+
     /** @return list<array<string, mixed>> */
     public function all(): array
     {

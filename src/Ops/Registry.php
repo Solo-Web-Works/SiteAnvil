@@ -16,6 +16,8 @@ final class Registry
         'delete_site' => DeleteSite::class,
         'backup_site' => BackupSite::class,
         'restore_site' => RestoreSite::class,
+        'plugin_manage' => ManagePlugin::class,
+        'theme_manage' => ManageTheme::class,
     ];
 
     /** @return list<string> */
