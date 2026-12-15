@@ -18,6 +18,7 @@ final class Registry
         'restore_site' => RestoreSite::class,
         'plugin_manage' => ManagePlugin::class,
         'theme_manage' => ManageTheme::class,
+        'scan_site' => ScanSite::class,
     ];
 
     /** @return list<string> */

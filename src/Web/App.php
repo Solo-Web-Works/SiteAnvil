@@ -9,6 +9,7 @@ use Wpdev\Backups;
 use Wpdev\Bulk;
 use Wpdev\Config;
 use Wpdev\Instances;
+use Wpdev\Inventory;
 use Wpdev\JobQueue;
 use Wpdev\Site\Rules;
 use Wpdev\Support\LogTail;
@@ -91,6 +92,16 @@ final class App
             return;
         }
 
+        if ($path === '/versions') {
+            $method === 'POST' ? $this->versionsSubmit() : $this->versions();
+            return;
+        }
+
+        if ($path === '/versions.json') {
+            $this->versionsJson();
+            return;
+        }
+
         if (preg_match('#^/bulk/(\d+)$#', $path, $m) === 1) {
             $this->bulkShow((int) $m[1]);
             return;
@@ -163,6 +174,7 @@ final class App
             || $path === '/account'
             || $path === '/sites/new'
             || $path === '/bulk'
+            || $path === '/versions'
             || preg_match('#^/sites/[a-z0-9-]{1,64}$#', $path) === 1
             || preg_match('#^/jobs/\d+$#', $path) === 1
             || preg_match('#^/bulk/\d+$#', $path) === 1;
@@ -758,6 +770,91 @@ final class App
         $this->json([
             'id' => $id,
             'finished' => $bulk->isFinished($id),
+        ]);
+    }
+
+    /* ------------------------------------------------------------- versions */
+
+    private function versions(): void
+    {
+        $inventory = new Inventory($this->pdo);
+        $sites = array_values(array_filter(
+            (new Instances($this->pdo))->all(),
+            static fn (array $site): bool => (string) $site['status'] === 'running'
+        ));
+
+        $onlyUpdates = ($_GET['updates'] ?? '') === '1';
+        $all = $inventory->byItem(false);
+        $items = $onlyUpdates ? $inventory->byItem(true) : $all;
+
+        $scannedSites = [];
+        $plugins = 0;
+        $themes = 0;
+        $updates = 0;
+
+        foreach ($all as $item) {
+            if ($item['kind'] === 'theme') {
+                $themes++;
+            } else {
+                $plugins++;
+            }
+
+            foreach ($item['sites'] as $row) {
+                $scannedSites[$row['site']] = true;
+
+                if ($row['update']) {
+                    $updates++;
+                }
+            }
+        }
+
+        $this->render('versions', [
+            'title' => 'Plugin and theme versions',
+            'sites' => $sites,
+            'items' => $items,
+            'onlyUpdates' => $onlyUpdates,
+            'polling' => $inventory->hasPending(),
+            'counts' => [
+                'sites' => count($scannedSites),
+                'plugins' => $plugins,
+                'themes' => $themes,
+                'updates' => $updates,
+            ],
+        ]);
+    }
+
+    private function versionsSubmit(): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/versions');
+            return;
+        }
+
+        $selected = array_values(array_filter((array) ($_POST['sites'] ?? []), 'is_string'));
+
+        if ($selected === []) {
+            $this->session->flash('Choose at least one site to scan.', 'error');
+            $this->redirect('/versions');
+            return;
+        }
+
+        try {
+            $ids = (new Inventory($this->pdo))->queue($selected);
+        } catch (\RuntimeException $e) {
+            $this->session->flash($e->getMessage(), 'error');
+            $this->redirect('/versions');
+            return;
+        }
+
+        $this->session->flash('Version scan queued for ' . count($ids) . ' site(s).', 'ok');
+        $this->redirect('/versions');
+    }
+
+    private function versionsJson(): void
+    {
+        $this->json([
+            'finished' => !(new Inventory($this->pdo))->hasPending(),
         ]);
     }
 

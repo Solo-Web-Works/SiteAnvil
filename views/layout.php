@@ -18,6 +18,7 @@
     <nav class="nav">
         <a href="/">Sites</a>
         <a href="/bulk">Bulk</a>
+        <a href="/versions">Versions</a>
         <a href="/jobs">Jobs</a>
         <a href="/account">Account</a>
         <a class="btn btn-small" href="/sites/new">New site</a>

@@ -17,6 +17,16 @@ final class Wp
     /** @param list<string> $args */
     public static function run(Config $config, Logger $log, string $path, array $args, int $timeout = 300): void
     {
+        self::output($config, $log, $path, $args, $timeout);
+    }
+
+    /**
+     * Run wp-cli and return its standard output. Throws on a non-zero exit.
+     *
+     * @param list<string> $args
+     */
+    public static function output(Config $config, Logger $log, string $path, array $args, int $timeout = 300): string
+    {
         $wp = (string) $config->get('paths.wp_cli');
         $command = array_merge([$wp], $args);
 
@@ -31,6 +41,8 @@ final class Wp
                 'wp ' . $label . ' failed (exit ' . $result->exitCode . '): ' . $result->output()
             );
         }
+
+        return $result->stdout;
     }
 
     public static function chown(Config $config, Logger $log, string $path): void

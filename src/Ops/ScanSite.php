@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wpdev\Ops;
+
+use Wpdev\Config;
+use Wpdev\Db;
+use Wpdev\Instances;
+use Wpdev\Inventory;
+use Wpdev\Repo;
+use Wpdev\Site\Rules;
+use Wpdev\Site\Wp;
+use Wpdev\Support\Logger;
+
+/**
+ * Reads the plugins and themes of one site and stores them with the current
+ * wordpress.org version. A failed wordpress.org lookup does not fail the scan:
+ * the installed list is still saved, with an empty latest version.
+ */
+final class ScanSite implements Operation
+{
+    private const TIMEOUT = 300;
+
+    public function run(array $payload, Logger $log): array
+    {
+        $config = Config::load();
+        $slug = Rules::slug($payload['slug'] ?? null);
+
+        $pdo = Db::connect($config);
+        $instance = (new Instances($pdo))->find($slug);
+
+        if ($instance === null) {
+            throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+        }
+
+        if ((string) $instance['status'] !== 'running') {
+            throw new \RuntimeException(
+                "Site '{$slug}' is not running (status: " . (string) $instance['status'] . ').'
+            );
+        }
+
+        $path = (string) $instance['path'];
+
+        if (!is_dir($path)) {
+            throw new \RuntimeException("Site directory {$path} is missing.");
+        }
+
+        $log->info("Version scan on {$slug}");
+
+        $repo = new Repo($pdo);
+        $items = [];
+
+        foreach (['plugin', 'theme'] as $kind) {
+            $raw = Wp::output(
+                $config,
+                $log,
+                $path,
+                [$kind, 'list', '--fields=name,title,status,version', '--format=json', '--skip-update-check', '--allow-root'],
+                self::TIMEOUT
+            );
+
+            $decoded = json_decode(trim($raw), true);
+
+            if (!is_array($decoded)) {
+                throw new \RuntimeException("wp {$kind} list did not return JSON.");
+            }
+
+            foreach ($decoded as $row) {
+                if (!is_array($row) || !isset($row['name']) || !is_string($row['name']) || trim($row['name']) === '') {
+                    continue;
+                }
+
+                $name = strtolower(trim($row['name']));
+                $installed = isset($row['version']) && is_string($row['version']) ? $row['version'] : '';
+                $latest = null;
+
+                try {
+                    $latest = $repo->latest($kind, $name);
+                } catch (\Throwable $e) {
+                    $log->warn("wordpress.org lookup failed for {$kind} {$name}: " . $e->getMessage());
+                }
+
+                $items[] = [
+                    'kind' => $kind,
+                    'name' => $name,
+                    'title' => isset($row['title']) && is_string($row['title']) ? $row['title'] : '',
+                    'status' => isset($row['status']) && is_string($row['status']) ? $row['status'] : '',
+                    'version' => $installed,
+                    'latest' => $latest,
+                    'update' => Inventory::state($installed, $latest) === 'update',
+                ];
+            }
+        }
+
+        (new Inventory($pdo))->replace((int) $instance['id'], $slug, $items);
+
+        try {
+            Wp::chown($config, $log, $path);
+        } catch (\Throwable $e) {
+            $log->warn('Could not give the site files to the web user: ' . $e->getMessage());
+        }
+
+        $log->info('Stored ' . count($items) . " item(s) for {$slug}");
+
+        return [
+            'slug' => $slug,
+            'items' => count($items),
+        ];
+    }
+}

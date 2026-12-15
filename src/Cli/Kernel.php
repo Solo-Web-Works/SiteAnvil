@@ -9,6 +9,7 @@ use Wpdev\Bulk;
 use Wpdev\Config;
 use Wpdev\Db;
 use Wpdev\Instances;
+use Wpdev\Inventory;
 use Wpdev\JobQueue;
 use Wpdev\Migrator;
 use Wpdev\Site\Apache;
@@ -44,6 +45,7 @@ final class Kernel
             'backup:prune' => $this->backupPrune(),
             'plugin' => $this->itemCommand('plugin', $args),
             'theme' => $this->itemCommand('theme', $args),
+            'versions' => $this->versions($args),
             'user:create' => $this->userCreate($args),
             'user:passwd' => $this->userPasswd($args),
             'user:list' => $this->userList(),
@@ -73,6 +75,7 @@ final class Kernel
           backup:prune      Remove backups older than the retention days.
           plugin ACTION SITE ITEM...  Install, activate, deactivate, update or remove plugins on one site.
           theme ACTION SITE ITEM...   Install, activate or remove themes on one site.
+          versions SITE...            Scan the plugins and themes of the sites and print the versions. --all does every running site.
           job:list [n]      Show the last n jobs (default 20).
           job:show ID       Show one job and the end of its log.
           job:ping          Queue a ping job. The worker runs it.
@@ -105,6 +108,11 @@ final class Kernel
           Theme actions: install, activate, remove.
           Remove deletes the plugin or theme files. An active theme is not deleted.
           For many sites at once, use the web page: http://wpdev.test/bulk
+
+        Versions:
+          versions blog             Scan one site and print the installed and wordpress.org versions.
+          versions --all            Scan every running site.
+          The web page is http://wpdev.test/versions
 
         Examples:
           wpdev doctor
@@ -804,6 +812,93 @@ final class Kernel
         }
 
         echo 'Result table: ' . rtrim((string) $this->config->get('web.base_url'), '/') . '/bulk/' . $runId . PHP_EOL;
+
+        return $status;
+    }
+
+    /**
+     * Scan the plugins and themes of the given sites (or every running site with --all),
+     * wait for the jobs, and print the installed and wordpress.org versions.
+     *
+     * @param list<string> $args
+     */
+    private function versions(array $args): int
+    {
+        $all = in_array('--all', $args, true);
+        $slugs = [];
+
+        try {
+            foreach ($args as $arg) {
+                if (str_starts_with($arg, '--')) {
+                    continue;
+                }
+
+                $slugs[] = Rules::slug($arg);
+            }
+
+            if (!$all && $slugs === []) {
+                throw new \RuntimeException('Give a site name, or --all for every running site.');
+            }
+        } catch (\RuntimeException $e) {
+            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+
+            return 2;
+        }
+
+        try {
+            $pdo = Db::connect($this->config);
+            $instances = new Instances($pdo);
+
+            if ($all) {
+                foreach ($instances->all() as $site) {
+                    if ((string) $site['status'] === 'running') {
+                        $slugs[] = (string) $site['slug'];
+                    }
+                }
+            }
+
+            $inventory = new Inventory($pdo);
+            $jobIds = $inventory->queue($slugs);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        $queue = new JobQueue($pdo);
+        $status = 0;
+
+        foreach ($jobIds as $slug => $jobId) {
+            echo "Queued version scan #{$jobId} for '{$slug}'." . PHP_EOL;
+
+            if ($this->waitForJob($queue, $jobId, 900) !== 0) {
+                $status = 1;
+            }
+        }
+
+        $wanted = array_keys($jobIds);
+
+        foreach ($inventory->grouped(false) as $group) {
+            if (!in_array($group['site'], $wanted, true)) {
+                continue;
+            }
+
+            echo PHP_EOL . $group['site'] . ' (scanned ' . fmt_time($group['scanned_at']) . ')' . PHP_EOL;
+
+            foreach (['plugins' => 'PLUGIN', 'themes' => 'THEME'] as $field => $label) {
+                foreach ($group[$field] as $item) {
+                    printf(
+                        "  %-6s %-32s %-8s %-12s %-12s %s\n",
+                        $label,
+                        $item['name'],
+                        $item['status'],
+                        $item['installed'],
+                        $item['latest'] !== null && $item['latest'] !== '' ? $item['latest'] : '-',
+                        $item['state']
+                    );
+                }
+            }
+        }
 
         return $status;
     }

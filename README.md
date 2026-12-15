@@ -2,7 +2,7 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, and bulk plugin and theme actions work over the same job queue as the CLI.
+Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, and a plugin and theme version list work over the same job queue as the CLI.
 
 ## What works now
 
@@ -14,6 +14,7 @@ Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job p
   - Site page: URL, paths, database, job history, delete with a confirm box and the keep options.
   - Backups: **Back up now**, the backup list, and a restore form. Restore can overwrite the site or build a new site from the backup.
   - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove) or themes (install, activate, remove). Each site gets one job. The run page shows a table with one row per site and one column per item, and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
+  - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. **Show only updates** filters the table. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
   - Account page: change your own password (current password, new password twice, 12 characters or more).
   - Theme: System, Light or Dark. System is the default and follows the operating system. The choice is saved in the browser.
 - `wpdev site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. It waits for the worker and prints the admin password. A failed create rolls itself back.
@@ -25,6 +26,7 @@ Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job p
 - `wpdev backup:prune` — removes backups older than the retention days. The backup job also does this, and a daily cron runs it.
 - `wpdev plugin install|activate|deactivate|update|remove <site> <plugin...>` — runs one plugin action on one site, item by item, and waits for the result. It prints the run id and the result table address (`http://wpdev.test/bulk/<id>`). Add `--no-wait` to skip the wait.
 - `wpdev theme install|activate|remove <site> <theme...>` — the same for themes. Removal deletes the files. An active theme is not deleted.
+- `wpdev versions <site...>` (or `--all`) — scan the plugins and themes of the sites and print a table with the installed version, the latest wordpress.org version and the state. It waits for the scan jobs. The web page is <http://wpdev.test/versions>.
 - `wpdev job:list` and `wpdev job:show <id>` — the queue and one job with the end of its log.
 - `wpdev user:create <name>`, `wpdev user:passwd <name>`, `wpdev user:list` — control plane logins. Without `--password=` they make a random 20-character password and print it.
 - `wpdev doctor` — checks PHP, the zip and mbstring extensions, wp-cli, Apache, the database, the site tools, the sudo helper and the schema.
@@ -114,7 +116,10 @@ sudo /srv/wpdev/bin/wpdev backup:prune           # the cron does this each night
 sudo /srv/wpdev/bin/wpdev plugin install blog classic-editor
 sudo /srv/wpdev/bin/wpdev plugin activate blog classic-editor
 sudo /srv/wpdev/bin/wpdev theme install blog twentytwentyfour
+sudo /srv/wpdev/bin/wpdev versions --all
 ```
+
+After an update from an older version, run `sudo bash install/install.sh` again. It applies the new SQL migration (`004_versions.sql`) and restarts the worker.
 
 A create, delete, backup, restore or plugin/theme action needs the worker. It runs as a service, so this works by itself. If the service is off, start it: `sudo systemctl start wpdev-worker`.
 
@@ -135,7 +140,7 @@ Four throwaway tests need no root and no network:
 - `.tmp/test-m1.sh` — site create and delete with a private MariaDB, a fake `wp` and stub Apache commands.
 - `.tmp/test-m2.sh` — the web UI with a private MariaDB and `php -S`. It covers login guards, CSRF, the new-site form, job JSON polling, the site page, delete options, the backup and restore forms, the account password form, the theme markup and the 404 pages.
 - `.tmp/test-m3.sh` — backup, restore in place, restore as a new site and pruning against a private MariaDB and the fake `wp`.
-- `.tmp/test-m4.sh` — bulk plugin and theme runs: one job per site across three sites, per-item ok and error rows, a partial failure, the CLI commands, bad input and bad job payloads.
+- `.tmp/test-m4.sh` — bulk plugin and theme runs: one job per site across three sites, per-item ok and error rows, a partial failure, the CLI commands, bad input and bad job payloads. It also checks the version scan: stored installed and latest versions, update flags, the wordpress.org cache, the state compare, the updates filter and the `versions` CLI.
 
 The project has no Composer dependency. `src/autoload.php` maps the `Wpdev\` namespace and loads the view helpers.
 

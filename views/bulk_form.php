@@ -23,7 +23,7 @@ $siteBoxes = static function (array $sites, array $selected): void {
 };
 ?>
 <h1>Bulk plugins and themes</h1>
-<p class="muted">Pick the sites and the items. The system makes one job per site. The result page shows one row per site and one column per item.</p>
+<p class="muted">Pick the sites and the items. The system makes one job per site. The result page shows one row per site and one column per item. Use <a href="/versions">Versions</a> to see the installed version of every plugin and theme on each site and the current version on wordpress.org.</p>
 
 <?php if ($errors !== []): ?>
 <ul class="errors">
