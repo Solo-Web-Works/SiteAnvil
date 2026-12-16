@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 use PDO;
-use Wpdev\Site\Rules;
+use SiteAnvil\Site\Rules;
 
 /**
  * Stored plugin and theme lists for each site ("versions").
@@ -48,7 +48,7 @@ final class Inventory
             $site = $instances->find($slug);
 
             if ($site === null) {
-                throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+                throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
             }
 
             if ((string) $site['status'] !== 'running') {

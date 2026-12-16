@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Site;
+namespace SiteAnvil\Site;
 
 use PDO;
-use Wpdev\Support\Logger;
+use SiteAnvil\Support\Logger;
 
 /**
  * Creates and drops one site database and its user. The PDO handle must be the root login.

@@ -5,7 +5,7 @@
     <?php if (!$hasUsers): ?>
     <p class="flash flash-error">There is no admin user yet.</p>
     <p>Create one on the server:</p>
-    <pre class="mono">sudo /srv/wpdev/bin/wpdev user:create admin</pre>
+    <pre class="mono">sudo /srv/siteanvil/bin/siteanvil user:create admin</pre>
     <?php else: ?>
         <?php if ($error !== ''): ?>
         <p class="flash flash-error"><?= e($error) ?></p>

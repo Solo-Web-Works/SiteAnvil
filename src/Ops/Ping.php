@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
-use Wpdev\Support\Logger;
+use SiteAnvil\Support\Logger;
 
 /**
  * Smoke test operation. It only writes a log line, so it is safe to run anywhere.

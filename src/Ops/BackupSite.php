@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
-use Wpdev\Backups;
-use Wpdev\Config;
-use Wpdev\Db;
-use Wpdev\Instances;
-use Wpdev\Site\Rules;
-use Wpdev\Site\Wp;
-use Wpdev\Support\Logger;
-use Wpdev\Support\Process;
+use SiteAnvil\Backups;
+use SiteAnvil\Config;
+use SiteAnvil\Db;
+use SiteAnvil\Instances;
+use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Wp;
+use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Process;
 
 /**
  * Writes one backup: a tar.gz of the site files and a gzipped dump of the database.
@@ -36,7 +36,7 @@ final class BackupSite implements Operation
         $instance = (new Instances($pdo))->find($slug);
 
         if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
         }
 
         $webroot = rtrim((string) $config->get('paths.webroot'), '/');

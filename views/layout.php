@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= e($title) ?> — WP Dev</title>
+    <title><?= e($title) ?> — SiteAnvil</title>
     <link rel="stylesheet" href="/assets/app.css">
     <script src="/assets/theme.js"></script>
     <?php if (!empty($polling)): ?>
@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="topbar">
-    <a class="brand" href="/">WP&nbsp;Dev</a>
+    <a class="brand" href="/">SiteAnvil</a>
     <?php if ($currentUser !== null): ?>
     <nav class="nav">
         <a href="/">Sites</a>
@@ -50,6 +50,6 @@
 <?php require __DIR__ . '/' . $view . '.php'; ?>
 </main>
 
-<footer class="foot">WP Dev <?= e($version) ?> · job logs in <?= e($logDir) ?>/jobs</footer>
+<footer class="foot">SiteAnvil <?= e($version) ?> · job logs in <?= e($logDir) ?>/jobs</footer>
 </body>
 </html>

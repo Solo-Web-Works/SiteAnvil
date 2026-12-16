@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 use PDO;
-use Wpdev\Support\Logger;
+use SiteAnvil\Support\Logger;
 
 /**
  * The backups table: one row per backup, made of a file archive and a database dump.

@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
-use Wpdev\Config;
-use Wpdev\Db;
-use Wpdev\Instances;
-use Wpdev\Inventory;
-use Wpdev\Repo;
-use Wpdev\Site\Rules;
-use Wpdev\Site\Wp;
-use Wpdev\Support\Logger;
+use SiteAnvil\Config;
+use SiteAnvil\Db;
+use SiteAnvil\Instances;
+use SiteAnvil\Inventory;
+use SiteAnvil\Repo;
+use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Wp;
+use SiteAnvil\Support\Logger;
 
 /**
  * Reads the plugins and themes of one site and stores them with the current
@@ -31,7 +31,7 @@ final class ScanSite implements Operation
         $instance = (new Instances($pdo))->find($slug);
 
         if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
         }
 
         if ((string) $instance['status'] !== 'running') {

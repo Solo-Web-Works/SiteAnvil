@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 use PDO;
 
@@ -56,7 +56,7 @@ final class Db
         } catch (\PDOException $e) {
             throw new \RuntimeException(
                 'Cannot connect as database root over ' . $socket . ': ' . $e->getMessage()
-                . ' Site jobs must run as root (the wpdev-worker service).',
+                . ' Site jobs must run as root (the siteanvil-worker service).',
                 0,
                 $e
             );

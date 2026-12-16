@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Support;
+namespace SiteAnvil\Support;
 
 /**
  * Simple line logger that writes to a file and to stdout.

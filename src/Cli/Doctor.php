@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Cli;
+namespace SiteAnvil\Cli;
 
-use Wpdev\Config;
+use SiteAnvil\Config;
 
 /**
  * Health check used before and after install.
@@ -117,14 +117,14 @@ final class Doctor
 
         $rows[] = $this->row(
             'sudo helper',
-            is_executable('/usr/sbin/wpdev-apply') ? self::OK : self::FAIL,
-            '/usr/sbin/wpdev-apply'
+            is_executable('/usr/sbin/siteanvil-apply') ? self::OK : self::FAIL,
+            '/usr/sbin/siteanvil-apply'
         );
 
         $rows[] = $this->row(
             'sudoers rule',
-            is_file('/etc/sudoers.d/wpdev') ? self::OK : self::FAIL,
-            '/etc/sudoers.d/wpdev'
+            is_file('/etc/sudoers.d/siteanvil') ? self::OK : self::FAIL,
+            '/etc/sudoers.d/siteanvil'
         );
 
         $missing = [];
@@ -157,7 +157,7 @@ final class Doctor
     private function databaseCheck(): array
     {
         try {
-            $pdo = \Wpdev\Db::connect($this->config);
+            $pdo = \SiteAnvil\Db::connect($this->config);
             $version = $pdo->query('SELECT VERSION()')->fetchColumn();
 
             return $this->row('state database', self::OK, "{$this->config->get('db.name')} on {$version}");
@@ -170,7 +170,7 @@ final class Doctor
     private function databaseAdminCheck(): array
     {
         try {
-            $pdo = \Wpdev\Db::admin($this->config);
+            $pdo = \SiteAnvil\Db::admin($this->config);
             $pdo->query('SELECT 1');
 
             return $this->row('database admin', self::OK, 'root over the unix socket');
@@ -183,7 +183,7 @@ final class Doctor
     private function schemaCheck(): array
     {
         try {
-            $pending = (new \Wpdev\Migrator(\Wpdev\Db::connect($this->config)))->pending();
+            $pending = (new \SiteAnvil\Migrator(\SiteAnvil\Db::connect($this->config)))->pending();
 
             if ($pending !== []) {
                 return $this->row('schema', self::FAIL, 'pending: ' . implode(', ', $pending));
@@ -211,12 +211,12 @@ final class Doctor
     /**
      * @param list<string> $command
      */
-    private function runSafe(array $command): \Wpdev\Support\ProcessResult
+    private function runSafe(array $command): \SiteAnvil\Support\ProcessResult
     {
         try {
-            return \Wpdev\Support\Process::run($command, null, [], 30);
+            return \SiteAnvil\Support\Process::run($command, null, [], 30);
         } catch (\Throwable $e) {
-            return new \Wpdev\Support\ProcessResult(1, '', $e->getMessage());
+            return new \SiteAnvil\Support\ProcessResult(1, '', $e->getMessage());
         }
     }
 

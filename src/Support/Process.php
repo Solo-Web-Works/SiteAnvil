@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Support;
+namespace SiteAnvil\Support;
 
 /**
  * Runs a command with an argument array. No shell is used, so shell injection is not possible.

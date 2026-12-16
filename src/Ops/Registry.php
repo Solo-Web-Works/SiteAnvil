@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
 /**
- * The allowlist. Only these operations can be queued and only these can run through wpdev-apply.
+ * The allowlist. Only these operations can be queued and only these can run through siteanvil-apply.
  */
 final class Registry
 {

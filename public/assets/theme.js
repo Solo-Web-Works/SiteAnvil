@@ -4,7 +4,7 @@
  * This script runs in <head>, so the correct theme is set before the first paint.
  */
 (() => {
-    const KEY = 'wpdev-theme';
+    const KEY = 'siteanvil-theme';
     const choices = ['system', 'light', 'dark'];
 
     const read = () => {

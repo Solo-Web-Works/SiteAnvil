@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Site;
+namespace SiteAnvil\Site;
 
 /**
  * Input checks for site names and the values built from them.
@@ -11,7 +11,7 @@ namespace Wpdev\Site;
 final class Rules
 {
     /** Names that would clash with the control plane or a mail host. */
-    private const RESERVED = ['wpdev', 'www', 'mail', 'smtp', 'admin', 'localhost', 'test', 'dev'];
+    private const RESERVED = ['siteanvil', 'www', 'mail', 'smtp', 'admin', 'localhost', 'test', 'dev'];
 
     public static function slug(mixed $value): string
     {

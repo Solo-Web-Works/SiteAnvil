@@ -1,0 +1,17 @@
+[Unit]
+Description=SiteAnvil job worker
+After=network.target mariadb.service apache2.service
+Wants=mariadb.service
+
+[Service]
+Type=simple
+User=root
+Environment=SITEANVIL_CONFIG=/etc/siteanvil/config.php
+ExecStart=/usr/bin/php /srv/siteanvil/bin/siteanvil worker --loop --sleep=2
+Restart=always
+RestartSec=3
+StandardOutput=append:/var/log/siteanvil/worker.log
+StandardError=append:/var/log/siteanvil/worker.log
+
+[Install]
+WantedBy=multi-user.target

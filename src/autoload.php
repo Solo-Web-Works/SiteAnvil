@@ -9,7 +9,7 @@ declare(strict_types=1);
 require __DIR__ . '/Web/helpers.php';
 
 spl_autoload_register(static function (string $class): void {
-    $prefix = 'Wpdev\\';
+    $prefix = 'SiteAnvil\\';
     if (!str_starts_with($class, $prefix)) {
         return;
     }

@@ -1,4 +1,4 @@
-# Managed by wpdev. Do not edit by hand; changes are lost.
+# Managed by siteanvil. Do not edit by hand; changes are lost.
 # Site: {{slug}} (PHP {{php}})
 <VirtualHost *:80>
     ServerName {{domain}}

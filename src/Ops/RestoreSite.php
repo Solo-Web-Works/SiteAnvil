@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
 use PDO;
-use Wpdev\Backups;
-use Wpdev\Config;
-use Wpdev\Db;
-use Wpdev\Instances;
-use Wpdev\Site\Apache;
-use Wpdev\Site\Database;
-use Wpdev\Site\Hosts;
-use Wpdev\Site\Meta;
-use Wpdev\Site\Rules;
-use Wpdev\Site\Wp;
-use Wpdev\Support\Logger;
-use Wpdev\Support\Process;
+use SiteAnvil\Backups;
+use SiteAnvil\Config;
+use SiteAnvil\Db;
+use SiteAnvil\Instances;
+use SiteAnvil\Site\Apache;
+use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Hosts;
+use SiteAnvil\Site\Meta;
+use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Wp;
+use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Process;
 
 /**
  * Puts a backup back on the same site, or builds a new site from it when "as" is set.
@@ -38,7 +38,7 @@ final class RestoreSite implements Operation
         $source = $instances->find($slug);
 
         if ($source === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
         }
 
         $backup = $this->backupRow(new Backups($pdo), (int) $source['id'], $payload);
@@ -65,7 +65,7 @@ final class RestoreSite implements Operation
         $row = $id > 0 ? $backups->find($id) : ($name !== '' ? $backups->forFile($instanceId, $name) : null);
 
         if ($row === null) {
-            throw new \RuntimeException('Backup not found. List the backups with: wpdev backups ' . (string) ($payload['slug'] ?? ''));
+            throw new \RuntimeException('Backup not found. List the backups with: siteanvil backups ' . (string) ($payload['slug'] ?? ''));
         }
 
         if ((int) $row['instance_id'] !== $instanceId) {

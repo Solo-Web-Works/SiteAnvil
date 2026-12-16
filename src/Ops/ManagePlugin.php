@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
 /** Bulk plugin action for one site: install, activate, deactivate, update or remove. */
 final class ManagePlugin extends ItemManage

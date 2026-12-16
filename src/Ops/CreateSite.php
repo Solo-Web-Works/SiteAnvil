@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
-use Wpdev\Config;
-use Wpdev\Db;
-use Wpdev\Instances;
-use Wpdev\Site\Apache;
-use Wpdev\Site\Database;
-use Wpdev\Site\Hosts;
-use Wpdev\Site\Meta;
-use Wpdev\Site\Rules;
-use Wpdev\Site\Wp;
-use Wpdev\Support\Logger;
-use Wpdev\Support\Process;
+use SiteAnvil\Config;
+use SiteAnvil\Db;
+use SiteAnvil\Instances;
+use SiteAnvil\Site\Apache;
+use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Hosts;
+use SiteAnvil\Site\Meta;
+use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Wp;
+use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Process;
 
 /**
  * Creates one WordPress site: database, files, wp-config.php, install, vhost and hosts line.

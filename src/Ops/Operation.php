@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
-use Wpdev\Support\Logger;
+use SiteAnvil\Support\Logger;
 
 interface Operation
 {

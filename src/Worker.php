@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 use PDO;
-use Wpdev\Ops\Registry;
-use Wpdev\Support\Logger;
+use SiteAnvil\Ops\Registry;
+use SiteAnvil\Support\Logger;
 
 /**
  * Takes one queued job and runs it. Started by systemd as root (M0: also runnable as a dev user).

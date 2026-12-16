@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 use PDO;
 

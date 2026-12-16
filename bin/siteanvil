@@ -5,13 +5,13 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/src/autoload.php';
 
-use Wpdev\Cli\Kernel;
-use Wpdev\Config;
+use SiteAnvil\Cli\Kernel;
+use SiteAnvil\Config;
 
 try {
     $config = Config::load();
 } catch (Throwable $e) {
-    fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+    fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
     exit(2);
 }
 

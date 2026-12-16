@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Site;
+namespace SiteAnvil\Site;
 
-use Wpdev\Config;
-use Wpdev\Support\Logger;
-use Wpdev\Support\Process;
+use SiteAnvil\Config;
+use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Process;
 
 /**
  * Writes one vhost file per site and reloads Apache.

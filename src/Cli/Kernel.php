@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Cli;
+namespace SiteAnvil\Cli;
 
-use Wpdev\Backups;
-use Wpdev\Bulk;
-use Wpdev\Config;
-use Wpdev\Db;
-use Wpdev\Instances;
-use Wpdev\Inventory;
-use Wpdev\JobQueue;
-use Wpdev\Migrator;
-use Wpdev\Site\Apache;
-use Wpdev\Site\Rules;
-use Wpdev\Support\Logger;
-use Wpdev\Web\Users;
-use Wpdev\Worker;
+use SiteAnvil\Backups;
+use SiteAnvil\Bulk;
+use SiteAnvil\Config;
+use SiteAnvil\Db;
+use SiteAnvil\Instances;
+use SiteAnvil\Inventory;
+use SiteAnvil\JobQueue;
+use SiteAnvil\Migrator;
+use SiteAnvil\Site\Apache;
+use SiteAnvil\Site\Rules;
+use SiteAnvil\Support\Logger;
+use SiteAnvil\Web\Users;
+use SiteAnvil\Worker;
 
 final class Kernel
 {
@@ -58,14 +58,14 @@ final class Kernel
         $version = Config::VERSION;
 
         echo <<<TXT
-        wpdev {$version} — WordPress development control plane
+        siteanvil {$version} — WordPress development control plane
 
-        Usage: wpdev <command> [options]
+        Usage: siteanvil <command> [options]
 
         Commands:
           doctor            Check PHP, database, wp-cli, Apache, the sudo helper and the schema.
           db:migrate        Apply pending SQL migrations.
-          site:list         List the sites (same as "wpdev site list").
+          site:list         List the sites (same as "siteanvil site list").
           site:create NAME  Create a site and wait for the worker.
           site:delete NAME  Delete a site and wait for the worker.
           site:vhost NAME   Write the vhost again, e.g. for the new log paths. --all does every site.
@@ -107,19 +107,19 @@ final class Kernel
           Plugin actions: install, activate, deactivate, update, remove.
           Theme actions: install, activate, remove.
           Remove deletes the plugin or theme files. An active theme is not deleted.
-          For many sites at once, use the web page: http://wpdev.test/bulk
+          For many sites at once, use the web page: http://siteanvil.test/bulk
 
         Versions:
           versions blog             Scan one site and print the installed and wordpress.org versions.
           versions --all            Scan every running site.
-          The web page is http://wpdev.test/versions
+          The web page is http://siteanvil.test/versions
 
         Examples:
-          wpdev doctor
-          wpdev site create blog
-          wpdev site list
-          wpdev job:show 3
-          wpdev worker --once
+          siteanvil doctor
+          siteanvil site create blog
+          siteanvil site list
+          siteanvil job:show 3
+          siteanvil worker --once
 
         TXT;
 
@@ -128,7 +128,7 @@ final class Kernel
 
     private function version(): int
     {
-        echo 'wpdev ' . Config::VERSION . PHP_EOL;
+        echo 'siteanvil ' . Config::VERSION . PHP_EOL;
 
         return 0;
     }
@@ -139,7 +139,7 @@ final class Kernel
             $pdo = Db::connect($this->config);
             $applied = (new Migrator($pdo))->run();
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -169,7 +169,7 @@ final class Kernel
             } elseif (!str_starts_with($arg, '--') && $name === '') {
                 $name = $arg;
             } else {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -183,19 +183,19 @@ final class Kernel
             $users = new Users(Db::connect($this->config));
 
             if ($users->find($name) !== null) {
-                throw new \RuntimeException("User '{$name}' already exists. Use: wpdev user:passwd {$name}");
+                throw new \RuntimeException("User '{$name}' already exists. Use: siteanvil user:passwd {$name}");
             }
 
             $users->create($name, $password);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
 
         echo "Created user '{$name}'." . PHP_EOL;
         echo "Password: {$password}" . PHP_EOL;
-        echo 'Only the hash is stored. Change it with: wpdev user:passwd ' . $name . PHP_EOL;
+        echo 'Only the hash is stored. Change it with: siteanvil user:passwd ' . $name . PHP_EOL;
 
         return 0;
     }
@@ -212,7 +212,7 @@ final class Kernel
             } elseif (!str_starts_with($arg, '--') && $name === '') {
                 $name = $arg;
             } else {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -232,7 +232,7 @@ final class Kernel
 
             $users->setPassword((int) $user['id'], $password);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -247,7 +247,7 @@ final class Kernel
         try {
             $users = (new Users(Db::connect($this->config)))->all();
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -295,7 +295,7 @@ final class Kernel
         try {
             $jobs = (new JobQueue(Db::connect($this->config)))->recent($limit);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -328,12 +328,12 @@ final class Kernel
         try {
             $id = (new JobQueue(Db::connect($this->config)))->enqueue('ping', ['message' => 'hello from the CLI']);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
 
-        echo "Queued job {$id}. Run: wpdev worker --once" . PHP_EOL;
+        echo "Queued job {$id}. Run: siteanvil worker --once" . PHP_EOL;
 
         return 0;
     }
@@ -352,7 +352,7 @@ final class Kernel
         }
 
         if (!$once && !$loop) {
-            fwrite(STDERR, "wpdev: choose --once or --loop." . PHP_EOL);
+            fwrite(STDERR, "siteanvil: choose --once or --loop." . PHP_EOL);
 
             return 2;
         }
@@ -360,7 +360,7 @@ final class Kernel
         try {
             $worker = new Worker($this->config, Db::connect($this->config));
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -397,13 +397,13 @@ final class Kernel
         try {
             $sites = (new Instances(Db::connect($this->config)))->all();
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
 
         if ($sites === []) {
-            echo 'No sites. Create one: wpdev site create blog' . PHP_EOL;
+            echo 'No sites. Create one: siteanvil site create blog' . PHP_EOL;
 
             return 0;
         }
@@ -450,7 +450,7 @@ final class Kernel
             } elseif (!str_starts_with($arg, '--') && $slug === '') {
                 $slug = $arg;
             } else {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -469,7 +469,7 @@ final class Kernel
                 $payload['admin_email'] = Rules::email($options['admin_email']);
             }
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -489,7 +489,7 @@ final class Kernel
             if (!str_starts_with($arg, '--') && $slug === '') {
                 $slug = $arg;
             } elseif (!str_starts_with($arg, '--')) {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -498,7 +498,7 @@ final class Kernel
         try {
             $slug = Rules::slug($slug);
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -528,7 +528,7 @@ final class Kernel
             }
 
             if ($slug !== '') {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -537,7 +537,7 @@ final class Kernel
         }
 
         if (!$all && $slug === '') {
-            fwrite(STDERR, 'wpdev: give a site name, or --all for every site.' . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: give a site name, or --all for every site.' . PHP_EOL);
 
             return 2;
         }
@@ -553,7 +553,7 @@ final class Kernel
             }
 
             if ($sites === []) {
-                fwrite(STDERR, 'wpdev: no such site.' . PHP_EOL);
+                fwrite(STDERR, 'siteanvil: no such site.' . PHP_EOL);
 
                 return 1;
             }
@@ -575,7 +575,7 @@ final class Kernel
                 echo 'Vhost written for ' . $itemSlug . ': ' . $apache->file($itemSlug) . PHP_EOL;
             }
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -598,7 +598,7 @@ final class Kernel
             } elseif (!str_starts_with($arg, '--') && $slug === '') {
                 $slug = $arg;
             } else {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -607,7 +607,7 @@ final class Kernel
         try {
             $slug = Rules::slug($slug);
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -633,7 +633,7 @@ final class Kernel
             } elseif (!str_starts_with($arg, '--') && $backup === '') {
                 $backup = $arg;
             } else {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             }
@@ -643,7 +643,7 @@ final class Kernel
             $slug = Rules::slug($slug);
 
             if ($backup === '') {
-                throw new \RuntimeException("Give a backup: wpdev backups {$slug} shows the ids and the files.");
+                throw new \RuntimeException("Give a backup: siteanvil backups {$slug} shows the ids and the files.");
             }
 
             $payload = ['slug' => $slug];
@@ -658,7 +658,7 @@ final class Kernel
                 $payload['as'] = Rules::slug($as);
             }
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -672,7 +672,7 @@ final class Kernel
         try {
             $slug = Rules::slug($args[0] ?? '');
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -682,18 +682,18 @@ final class Kernel
             $instance = (new Instances($pdo))->find($slug);
 
             if ($instance === null) {
-                throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+                throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
             }
 
             $rows = (new Backups($pdo))->forInstance((int) $instance['id'], 100);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
 
         if ($rows === []) {
-            echo "No backups for {$slug}. Make one: wpdev backup {$slug}" . PHP_EOL;
+            echo "No backups for {$slug}. Make one: siteanvil backup {$slug}" . PHP_EOL;
 
             return 0;
         }
@@ -721,7 +721,7 @@ final class Kernel
             $log = new Logger(rtrim((string) $config->get('paths.logs'), '/') . '/maintenance.log', false);
             $removed = (new Backups(Db::connect($config)))->prune($config, $log);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -753,7 +753,7 @@ final class Kernel
             if ($arg === '--no-wait') {
                 $wait = false;
             } elseif (str_starts_with($arg, '--')) {
-                fwrite(STDERR, "wpdev: unexpected argument '{$arg}'." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
 
                 return 2;
             } else {
@@ -771,10 +771,10 @@ final class Kernel
             $items = Rules::items($kind, $items);
 
             if ($items === []) {
-                throw new \RuntimeException("Give at least one {$kind}: wpdev {$kind} {$action} {$slug} <name>");
+                throw new \RuntimeException("Give at least one {$kind}: siteanvil {$kind} {$action} {$slug} <name>");
             }
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -783,7 +783,7 @@ final class Kernel
             $pdo = Db::connect($this->config);
             $runId = (new Bulk($pdo))->queue($kind, $action, $items, [$slug]);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -797,7 +797,7 @@ final class Kernel
         }
 
         if (!$wait) {
-            echo 'Follow it with: wpdev job:show ' . ($jobIds[0] ?? 0) . PHP_EOL;
+            echo 'Follow it with: siteanvil job:show ' . ($jobIds[0] ?? 0) . PHP_EOL;
 
             return 0;
         }
@@ -840,7 +840,7 @@ final class Kernel
                 throw new \RuntimeException('Give a site name, or --all for every running site.');
             }
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 2;
         }
@@ -860,7 +860,7 @@ final class Kernel
             $inventory = new Inventory($pdo);
             $jobIds = $inventory->queue($slugs);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -910,7 +910,7 @@ final class Kernel
             $queue = new JobQueue(Db::connect($this->config));
             $id = $queue->enqueue($type, $payload);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
@@ -918,7 +918,7 @@ final class Kernel
         echo "Queued job {$id} ({$type}) for '{$slug}'." . PHP_EOL;
 
         if (!$wait) {
-            echo "Follow it with: wpdev job:show {$id}" . PHP_EOL;
+            echo "Follow it with: siteanvil job:show {$id}" . PHP_EOL;
 
             return 0;
         }
@@ -941,7 +941,7 @@ final class Kernel
             $job = $queue->find($id);
 
             if ($job === null) {
-                fwrite(STDERR, "wpdev: job {$id} vanished." . PHP_EOL);
+                fwrite(STDERR, "siteanvil: job {$id} vanished." . PHP_EOL);
 
                 return 1;
             }
@@ -977,7 +977,7 @@ final class Kernel
             sleep(1);
         }
 
-        fwrite(STDERR, PHP_EOL . "Job {$id} is still running. Check: wpdev job:show {$id}" . PHP_EOL);
+        fwrite(STDERR, PHP_EOL . "Job {$id} is still running. Check: siteanvil job:show {$id}" . PHP_EOL);
 
         return 1;
     }
@@ -988,7 +988,7 @@ final class Kernel
         $id = isset($args[0]) && ctype_digit($args[0]) ? (int) $args[0] : 0;
 
         if ($id < 1) {
-            fwrite(STDERR, 'wpdev: give a job id. Example: wpdev job:show 3' . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: give a job id. Example: siteanvil job:show 3' . PHP_EOL);
 
             return 2;
         }
@@ -996,13 +996,13 @@ final class Kernel
         try {
             $job = (new JobQueue(Db::connect($this->config)))->find($id);
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'wpdev: ' . $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
         }
 
         if ($job === null) {
-            fwrite(STDERR, "wpdev: job {$id} not found." . PHP_EOL);
+            fwrite(STDERR, "siteanvil: job {$id} not found." . PHP_EOL);
 
             return 1;
         }
@@ -1031,14 +1031,14 @@ final class Kernel
 
     private function unknownSiteCommand(string $sub): int
     {
-        fwrite(STDERR, "wpdev: unknown site command '{$sub}'. Use: site list, site create NAME, site delete NAME" . PHP_EOL);
+        fwrite(STDERR, "siteanvil: unknown site command '{$sub}'. Use: site list, site create NAME, site delete NAME" . PHP_EOL);
 
         return 2;
     }
 
     private function unknown(string $command): int
     {
-        fwrite(STDERR, "wpdev: unknown command '{$command}'. Try: wpdev help" . PHP_EOL);
+        fwrite(STDERR, "siteanvil: unknown command '{$command}'. Try: siteanvil help" . PHP_EOL);
 
         return 2;
     }

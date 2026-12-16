@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Support;
+namespace SiteAnvil\Support;
 
 final readonly class ProcessResult
 {

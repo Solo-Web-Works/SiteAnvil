@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Site;
+namespace SiteAnvil\Site;
 
 /**
  * Adds and removes the one /etc/hosts line that each site needs.
- * Each managed line ends with the marker "# wpdev:<slug>" so removal never touches other lines.
+ * Each managed line ends with the marker "# siteanvil:<slug>" so removal never touches other lines.
  */
 final class Hosts
 {
@@ -22,7 +22,7 @@ final class Hosts
             }
         }
 
-        $lines[] = "127.0.0.1 {$domain} # wpdev:{$slug}";
+        $lines[] = "127.0.0.1 {$domain} # siteanvil:{$slug}";
         $this->write($lines);
 
         return true;
@@ -31,7 +31,7 @@ final class Hosts
     public function remove(string $slug): bool
     {
         $lines = $this->lines();
-        $marker = '# wpdev:' . $slug;
+        $marker = '# siteanvil:' . $slug;
         $kept = [];
 
         foreach ($lines as $line) {

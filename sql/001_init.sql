@@ -1,4 +1,4 @@
--- WP Dev state schema. Applied by `wpdev db:migrate`. Do not edit after release.
+-- SiteAnvil state schema. Applied by `siteanvil db:migrate`. Do not edit after release.
 
 CREATE TABLE IF NOT EXISTS instances (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

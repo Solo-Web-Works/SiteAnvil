@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Support;
+namespace SiteAnvil\Support;
 
 /**
  * Reads the end of a job log, but only from the job log directory.

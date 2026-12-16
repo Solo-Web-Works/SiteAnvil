@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Ops;
+namespace SiteAnvil\Ops;
 
-use Wpdev\Config;
-use Wpdev\Db;
-use Wpdev\Instances;
-use Wpdev\Site\Apache;
-use Wpdev\Site\Database;
-use Wpdev\Site\Hosts;
-use Wpdev\Site\Rules;
-use Wpdev\Support\Logger;
-use Wpdev\Support\Process;
+use SiteAnvil\Config;
+use SiteAnvil\Db;
+use SiteAnvil\Instances;
+use SiteAnvil\Site\Apache;
+use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Hosts;
+use SiteAnvil\Site\Rules;
+use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Process;
 
 /**
  * Removes one site: vhost, hosts line, database and files.
@@ -32,7 +32,7 @@ final class DeleteSite implements Operation
         $instance = $instances->find($slug);
 
         if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by wpdev.");
+            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
         }
 
         $id = (int) $instance['id'];

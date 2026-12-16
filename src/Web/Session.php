@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev\Web;
+namespace SiteAnvil\Web;
 
 /**
  * Session state for the control plane: login, CSRF token and flash messages.
@@ -12,7 +12,7 @@ final class Session
     public static function start(): self
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
-            session_name('wpdev_session');
+            session_name('siteanvil_session');
             session_set_cookie_params([
                 'lifetime' => 0,
                 'path' => '/',

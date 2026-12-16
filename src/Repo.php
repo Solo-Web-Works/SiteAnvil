@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 use PDO;
 
@@ -66,7 +66,7 @@ final class Repo
             'http' => [
                 'timeout' => 10,
                 'ignore_errors' => true,
-                'header' => "User-Agent: wpdev/" . Config::VERSION . "\r\n",
+                'header' => "User-Agent: siteanvil/" . Config::VERSION . "\r\n",
             ],
         ]);
 

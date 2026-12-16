@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Wpdev;
+namespace SiteAnvil;
 
 /**
  * Loads and reads the configuration file.
  *
- * Search order: WPD_DEV_CONFIG env var, /etc/wpdev/config.php, <project>/config/config.php.
+ * Search order: SITEANVIL_CONFIG env var, /etc/siteanvil/config.php, <project>/config/config.php.
  */
 final class Config
 {
@@ -16,14 +16,14 @@ final class Config
     private const DEFAULTS = [
         'db' => [
             'socket' => '/run/mysqld/mysqld.sock',
-            'name' => 'wpdev',
-            'user' => 'wpdev',
+            'name' => 'siteanvil',
+            'user' => 'siteanvil',
             'pass' => '',
         ],
         'paths' => [
             'webroot' => '/var/www/html',
-            'logs' => '/var/log/wpdev',
-            'backups' => '/var/backups/wpdev',
+            'logs' => '/var/log/siteanvil',
+            'backups' => '/var/backups/siteanvil',
             'apache_sites' => '/etc/apache2/sites-available',
             'apachectl' => '/usr/sbin/apache2ctl',
             'a2ensite' => '/usr/sbin/a2ensite',
@@ -32,7 +32,7 @@ final class Config
             'wp_cli' => '/usr/local/bin/wp',
         ],
         'web' => [
-            'base_url' => 'http://wpdev.test',
+            'base_url' => 'http://siteanvil.test',
         ],
         'owner' => [
             'user' => 'www-data',
@@ -62,11 +62,11 @@ final class Config
 
         if ($path !== null && $path !== '') {
             $candidates[] = $path;
-        } elseif (getenv('WPD_DEV_CONFIG')) {
-            $candidates[] = (string) getenv('WPD_DEV_CONFIG');
+        } elseif (getenv('SITEANVIL_CONFIG')) {
+            $candidates[] = (string) getenv('SITEANVIL_CONFIG');
         }
 
-        $candidates[] = '/etc/wpdev/config.php';
+        $candidates[] = '/etc/siteanvil/config.php';
         $candidates[] = self::root() . '/config/config.php';
 
         foreach ($candidates as $file) {

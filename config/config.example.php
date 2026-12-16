@@ -3,22 +3,22 @@
 declare(strict_types=1);
 
 /*
- * Copy this file to /etc/wpdev/config.php (preferred) or config/config.php (local).
+ * Copy this file to /etc/siteanvil/config.php (preferred) or config/config.php (local).
  * install/install.sh does the copy and fills in the database password.
  */
 
 return [
     'db' => [
         'socket' => '/run/mysqld/mysqld.sock',
-        'name' => 'wpdev',
-        'user' => 'wpdev',
+        'name' => 'siteanvil',
+        'user' => 'siteanvil',
         'pass' => '__DB_PASS__',
     ],
 
     'paths' => [
         'webroot' => '/var/www/html',
-        'logs' => '/var/log/wpdev',
-        'backups' => '/var/backups/wpdev',
+        'logs' => '/var/log/siteanvil',
+        'backups' => '/var/backups/siteanvil',
         'apache_sites' => '/etc/apache2/sites-available',
         'apachectl' => '/usr/sbin/apache2ctl',
         'a2ensite' => '/usr/sbin/a2ensite',
@@ -28,7 +28,7 @@ return [
     ],
 
     'web' => [
-        'base_url' => 'http://wpdev.test',
+        'base_url' => 'http://siteanvil.test',
     ],
 
     'owner' => [

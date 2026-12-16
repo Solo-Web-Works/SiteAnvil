@@ -1,4 +1,4 @@
--- Stored plugin and theme lists and a cache of wordpress.org versions. Applied by `wpdev db:migrate`. Do not edit after release.
+-- Stored plugin and theme lists and a cache of wordpress.org versions. Applied by `siteanvil db:migrate`. Do not edit after release.
 
 CREATE TABLE IF NOT EXISTS site_items (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
