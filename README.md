@@ -2,7 +2,7 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, and a plugin and theme version list work over the same job queue as the CLI.
+Status: **M5 (hardening and docs)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop, site log files and disk use on the site page, and a daily backup of the control plane database work over the same job queue as the CLI.
 
 ## What works now
 
@@ -11,7 +11,7 @@ Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job p
   - Dashboard with all sites and the recent jobs.
   - New-site form: name, admin user, admin email, PHP version, plugins.
   - Job page: state, error text, log tail, and it updates on its own while the job runs.
-  - Site page: URL, paths, database, job history, delete with a confirm box and the keep options.
+  - Site page: URL, paths, database, disk use, the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
   - Backups: **Back up now**, the backup list, and a restore form. Restore can overwrite the site or build a new site from the backup.
   - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove) or themes (install, activate, remove). Each site gets one job. The run page shows a table with one row per site and one column per item, and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
   - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. **Show only updates** filters the table. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
@@ -20,6 +20,9 @@ Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job p
 - `siteanvil site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. It waits for the worker and prints the admin password. A failed create rolls itself back.
 - `siteanvil site list` and `siteanvil site delete <slug>` — delete also takes `--keep-files` and `--keep-db`.
 - `siteanvil site:vhost <slug>` (or `--all`) — writes the vhost from the template again and reloads Apache. Use it after a template change.
+- `siteanvil site stop <slug>` and `siteanvil site start <slug>` — disable or enable the vhost. The files and the database stay in place. A stopped site has the status `stopped`.
+- `siteanvil site size <slug>` (or `--all`) — measure the disk use of the site folder and store it on the site row. Create, restore, plugin/theme runs and version scans also update the size.
+- `siteanvil state:backup` — write a gzipped dump of the control plane database into `/var/backups/siteanvil/state/`. Old state backups are removed with the same retention days. The installer adds a daily cron entry at 03:47.
 - `siteanvil backup <slug>` — writes a `tar.gz` of the site files and a `gz` of the database into `/var/backups/siteanvil/<slug>/`, then prints the backup id. `--label=` adds a name.
 - `siteanvil backups <slug>` — the backups of one site: id, time, label, size, file.
 - `siteanvil restore <slug> <id|file>` — puts a backup back. Without `--as` it overwrites the site; `--as=<new>` builds a new site from the backup and rewrites the old URL to the new one. An in-place restore makes a safety backup first.
@@ -32,7 +35,7 @@ Status: **M4 (bulk plugins and themes)**. Login, dashboard, new-site form, job p
 - `siteanvil doctor` — checks PHP, the zip and mbstring extensions, wp-cli, Apache, the database, the site tools, the sudo helper and the schema.
 - `siteanvil db:migrate` — applies `sql/*.sql` once each.
 - `/usr/sbin/siteanvil-apply` — the one command that may run as root. It reads one JSON object from stdin, permits only operations in `src/Ops/Registry.php`, and writes `/var/log/siteanvil/apply.log`.
-- `install/install.sh` — installs the code, the PHP zip extension, the database, the sudoers rule, the worker service, the admin login, the `siteanvil.test` vhost, the hosts line and the daily backup cleanup.
+- `install/install.sh` — installs the code, the PHP zip extension, the database, the sudoers rule, the worker service, the admin login, the `siteanvil.test` vhost, the hosts line, the daily state backup and the daily backup cleanup.
 
 ## Install
 
@@ -139,12 +142,13 @@ php bin/siteanvil worker --once
 php bin/siteanvil job:list
 ```
 
-Four throwaway tests need no root and no network:
+Five throwaway tests need no root and no network:
 
 - `.tmp/test-m1.sh` — site create and delete with a private MariaDB, a fake `wp` and stub Apache commands.
 - `.tmp/test-m2.sh` — the web UI with a private MariaDB and `php -S`. It covers login guards, CSRF, the new-site form, job JSON polling, the site page, delete options, the backup and restore forms, the account password form, the theme markup and the 404 pages.
 - `.tmp/test-m3.sh` — backup, restore in place, restore as a new site and pruning against a private MariaDB and the fake `wp`.
 - `.tmp/test-m4.sh` — bulk plugin and theme runs: one job per site across three sites, per-item ok and error rows, a partial failure, the CLI commands, bad input and bad job payloads. It also checks the version scan: stored installed and latest versions, update flags, the wordpress.org cache, the state compare, the updates filter and the `versions` CLI.
+- `.tmp/test-m5.sh` — site start and stop, size measurement, the 20-item limit, and the state database backup with pruning.
 
 The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers.
 
@@ -202,12 +206,17 @@ install/install.sh     installer
 - The control plane code is root-owned and read-only to `www-data`. `/etc/siteanvil/config.php` is `root:www-data` mode `0640`, so the web app can read its database login.
 - Every POST needs a session with a CSRF token; the cookie is `HttpOnly` and `SameSite=Lax`. Responses block framing and inline script.
 - A password change takes effect on the next sign-in. Sessions that are already open stay open, so sign out on a shared computer.
+- Every POST request is limited to 64 KB. Larger requests get a 413 error.
+- Site logs shown on the site page come from `<site>/logs/` only, up to the last 80 lines. The web server refuses browser requests for that folder.
+- A state backup holds the control plane database, including site database passwords, job history and user password hashes. `/var/backups/siteanvil` is root-only.
 - The theme choice is only in the browser (local storage). It is not part of the login.
 - A backup holds the site files, including `wp-config.php` with its database password. `/var/backups/siteanvil` is root-only. Do not copy backups to a shared place as they are.
 - A restore overwrites the site files and the database. In place, the worker writes a safety backup first and the job log names it. A restore does not sign WordPress users out unless the backup has other salts.
 - Each site runs as the same `www-data` user as the control plane. A hostile plugin can therefore read the state database and any site file. Limit the plugins you install.
 - Do not expose `siteanvil.test` to the internet. There is no SSL and no second factor.
 
-## Next: M5
+## M5 done
 
-Hardening and docs: input checks with clear messages, form size limits, README and `siteanvil doctor` hints, and a backup of the control plane database.
+Hardening and docs: input checks with clear messages, a 64 KB limit on POST bodies, length limits in the new-site form, README and `siteanvil doctor` hints, and a daily backup of the control plane database (`siteanvil state:backup`).
+
+Next ideas: start/stop from the bulk page, a per-site PHP-FPM pool for more than one PHP version, and optional SSL.

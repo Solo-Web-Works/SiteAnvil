@@ -12,12 +12,13 @@ final class Process
     /**
      * @param list<string> $command
      * @param array<string, string> $env
+     * @param string|null $stdoutFile Send standard output to this file instead of memory.
      */
-    public static function run(array $command, ?string $cwd = null, array $env = [], int $timeout = 600): ProcessResult
+    public static function run(array $command, ?string $cwd = null, array $env = [], int $timeout = 600, ?string $stdoutFile = null): ProcessResult
     {
         $descriptors = [
             0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
+            1 => $stdoutFile !== null ? ['file', $stdoutFile, 'w'] : ['pipe', 'w'],
             2 => ['pipe', 'w'],
         ];
 
@@ -31,7 +32,12 @@ final class Process
         }
 
         fclose($pipes[0]);
-        stream_set_blocking($pipes[1], false);
+        $hasStdout = isset($pipes[1]) && is_resource($pipes[1]);
+
+        if ($hasStdout) {
+            stream_set_blocking($pipes[1], false);
+        }
+
         stream_set_blocking($pipes[2], false);
 
         $stdout = '';
@@ -39,7 +45,10 @@ final class Process
         $exitCode = -1;
 
         while (true) {
-            $stdout .= (string) stream_get_contents($pipes[1]);
+            if ($hasStdout) {
+                $stdout .= (string) stream_get_contents($pipes[1]);
+            }
+
             $stderr .= (string) stream_get_contents($pipes[2]);
 
             $status = proc_get_status($process);
@@ -51,7 +60,11 @@ final class Process
 
             if ($timeout > 0 && (microtime(true) - $start) > $timeout) {
                 proc_terminate($process, 9);
-                fclose($pipes[1]);
+
+                if ($hasStdout) {
+                    fclose($pipes[1]);
+                }
+
                 fclose($pipes[2]);
                 proc_close($process);
 
@@ -63,10 +76,12 @@ final class Process
             usleep(50000);
         }
 
-        $stdout .= (string) stream_get_contents($pipes[1]);
-        $stderr .= (string) stream_get_contents($pipes[2]);
+        if ($hasStdout) {
+            $stdout .= (string) stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+        }
 
-        fclose($pipes[1]);
+        $stderr .= (string) stream_get_contents($pipes[2]);
         fclose($pipes[2]);
         proc_close($process);
 

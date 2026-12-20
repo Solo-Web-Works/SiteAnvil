@@ -2,6 +2,8 @@
 /** @var array<string, mixed> $site */
 /** @var list<array<string, mixed>> $backups */
 /** @var list<array<string, mixed>> $jobs */
+/** @var string $errorLog */
+/** @var string $accessLog */
 ?>
 <h1>
     <span class="mono"><?= e($site['slug']) ?></span>
@@ -11,6 +13,21 @@
 <p class="actions">
     <a class="btn" href="http://<?= e($site['domain']) ?>" target="_blank" rel="noreferrer">Open site</a>
     <a class="btn btn-quiet" href="http://<?= e($site['domain']) ?>/wp-admin/" target="_blank" rel="noreferrer">WordPress admin</a>
+    <?php if ($site['status'] === 'running'): ?>
+    <form method="post" action="/sites/<?= e($site['slug']) ?>/stop" class="inline-form">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <button type="submit" class="btn btn-quiet">Stop site</button>
+    </form>
+    <?php elseif ($site['status'] === 'stopped'): ?>
+    <form method="post" action="/sites/<?= e($site['slug']) ?>/start" class="inline-form">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <button type="submit" class="btn">Start site</button>
+    </form>
+    <?php endif; ?>
+    <form method="post" action="/sites/<?= e($site['slug']) ?>/size" class="inline-form">
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <button type="submit" class="btn btn-quiet">Refresh size</button>
+    </form>
 </p>
 
 <dl class="facts">
@@ -25,6 +42,23 @@
     <div><dt>Size</dt><dd><?= e(fmt_bytes((int) $site['size_bytes'])) ?></dd></div>
     <div><dt>Created</dt><dd><?= e(fmt_time((string) $site['created_at'])) ?></dd></div>
 </dl>
+
+<h2>Logs</h2>
+<p class="muted">Files in <span class="mono"><?= e($site['path']) ?>/logs/</span>. The last 80 lines are shown. The web server refuses requests for this folder.</p>
+
+<h3>Error log</h3>
+<?php if ($errorLog === ''): ?>
+<p class="muted">No entries yet, or the file is missing.</p>
+<?php else: ?>
+<pre class="log"><?= e($errorLog) ?></pre>
+<?php endif; ?>
+
+<h3>Access log</h3>
+<?php if ($accessLog === ''): ?>
+<p class="muted">No entries yet, or the file is missing.</p>
+<?php else: ?>
+<pre class="log"><?= e($accessLog) ?></pre>
+<?php endif; ?>
 
 <h2>Backups</h2>
 

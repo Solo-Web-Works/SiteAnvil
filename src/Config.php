@@ -11,7 +11,7 @@ namespace SiteAnvil;
  */
 final class Config
 {
-    public const VERSION = '0.6.0-m4';
+    public const VERSION = '0.7.0-m5';
 
     private const DEFAULTS = [
         'db' => [

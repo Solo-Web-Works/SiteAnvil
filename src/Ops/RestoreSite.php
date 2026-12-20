@@ -14,6 +14,7 @@ use SiteAnvil\Site\Database;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
@@ -117,6 +118,12 @@ final class RestoreSite implements Operation
             throw $e;
         }
 
+        try {
+            Size::refresh($instances, $source, $log, true);
+        } catch (\Throwable $e) {
+            $log->warn('Could not measure the site size: ' . $e->getMessage());
+        }
+
         $log->info("Site {$slug} is back from backup #{$backup['id']}");
 
         return [
@@ -186,7 +193,7 @@ final class RestoreSite implements Operation
                 throw new \RuntimeException("Could not add {$domain} to the hosts file.");
             }
 
-            $instances->markRunning($id, $adminUser, $adminEmail);
+            $instances->markRunning($id, $adminUser, $adminEmail, Size::bytes($path));
         } catch (\Throwable $e) {
             $log->error("Restore as {$asSlug} failed: " . $e->getMessage());
             $this->rollback($config, $log, $instances, $id, $asSlug, $path, $dbName);

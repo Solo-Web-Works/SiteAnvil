@@ -14,6 +14,7 @@ use SiteAnvil\JobQueue;
 use SiteAnvil\Migrator;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\StateBackup;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Web\Users;
 use SiteAnvil\Worker;
@@ -43,6 +44,7 @@ final class Kernel
             'restore' => $this->restore($args),
             'backups' => $this->backups($args),
             'backup:prune' => $this->backupPrune(),
+            'state:backup' => $this->stateBackup(),
             'plugin' => $this->itemCommand('plugin', $args),
             'theme' => $this->itemCommand('theme', $args),
             'versions' => $this->versions($args),
@@ -69,10 +71,14 @@ final class Kernel
           site:create NAME  Create a site and wait for the worker.
           site:delete NAME  Delete a site and wait for the worker.
           site:vhost NAME   Write the vhost again, e.g. for the new log paths. --all does every site.
+          site:start NAME   Enable the vhost of a stopped site and wait.
+          site:stop NAME    Disable the vhost of a running site and wait.
+          site:size NAME    Measure the disk use of a site. --all does every site.
           backup NAME       Save the site files and database, then wait.
           restore NAME ID   Put a backup back. --as=other builds a new site from it.
           backups NAME      List the backups of one site.
           backup:prune      Remove backups older than the retention days.
+          state:backup      Save the control plane database to the backup folder.
           plugin ACTION SITE ITEM...  Install, activate, deactivate, update or remove plugins on one site.
           theme ACTION SITE ITEM...   Install, activate or remove themes on one site.
           versions SITE...            Scan the plugins and themes of the sites and print the versions. --all does every running site.
@@ -89,6 +95,8 @@ final class Kernel
         Site options:
           site create blog --admin-user=keith --admin-email=me@localhost --plugin=classic-editor --no-wait
           site delete blog --keep-files --keep-db --no-wait
+          site stop blog / site start blog
+          site size --all
 
         Site logs:
           Each site writes logs/error.log and logs/access.log in its own folder.
@@ -388,6 +396,9 @@ final class Kernel
             'create', 'add' => $this->siteCreate($rest),
             'delete', 'rm' => $this->siteDelete($rest),
             'vhost' => $this->siteVhost($rest),
+            'start' => $this->siteState('start', $rest),
+            'stop' => $this->siteState('stop', $rest),
+            'size' => $this->siteSize($rest),
             default => $this->unknownSiteCommand($sub),
         };
     }
@@ -408,15 +419,16 @@ final class Kernel
             return 0;
         }
 
-        printf("%-16s %-24s %-10s %-5s %s\n", 'SLUG', 'URL', 'STATUS', 'PHP', 'ADMIN');
+        printf("%-16s %-24s %-10s %-5s %-10s %s\n", 'SLUG', 'URL', 'STATUS', 'PHP', 'SIZE', 'ADMIN');
 
         foreach ($sites as $site) {
             printf(
-                "%-16s %-24s %-10s %-5s %s\n",
+                "%-16s %-24s %-10s %-5s %-10s %s\n",
                 (string) $site['slug'],
                 'http://' . $site['domain'],
                 (string) $site['status'],
                 (string) $site['php_version'],
+                fmt_bytes((int) $site['size_bytes']),
                 (string) $site['admin_user']
             );
         }
@@ -578,6 +590,111 @@ final class Kernel
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
             return 1;
+        }
+
+        return 0;
+    }
+
+    /** @param list<string> $args */
+    private function siteState(string $action, array $args): int
+    {
+        $slug = '';
+        $wait = !in_array('--no-wait', $args, true);
+
+        foreach ($args as $arg) {
+            if (str_starts_with($arg, '--')) {
+                continue;
+            }
+
+            if ($slug !== '') {
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
+
+                return 2;
+            }
+
+            $slug = $arg;
+        }
+
+        try {
+            $slug = Rules::slug($slug);
+        } catch (\RuntimeException $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 2;
+        }
+
+        return $this->queueSiteJob('site_state', ['slug' => $slug, 'action' => $action], $wait, $slug, null);
+    }
+
+    /** @param list<string> $args */
+    private function siteSize(array $args): int
+    {
+        $all = in_array('--all', $args, true);
+        $wait = !in_array('--no-wait', $args, true);
+        $slug = '';
+
+        foreach ($args as $arg) {
+            if (str_starts_with($arg, '--')) {
+                continue;
+            }
+
+            if ($slug !== '') {
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
+
+                return 2;
+            }
+
+            $slug = $arg;
+        }
+
+        if (!$all && $slug === '') {
+            fwrite(STDERR, 'siteanvil: give a site name, or --all for every site.' . PHP_EOL);
+
+            return 2;
+        }
+
+        try {
+            $slug = $all ? '' : Rules::slug($slug);
+        } catch (\RuntimeException $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 2;
+        }
+
+        $payload = $all ? ['all' => true] : ['slug' => $slug];
+        $status = $this->queueSiteJob('measure_site', $payload, $wait, $all ? 'all sites' : $slug, null, 900);
+
+        if ($status === 0 && $wait) {
+            try {
+                foreach ((new Instances(Db::connect($this->config)))->all() as $site) {
+                    printf("%-16s %s\n", (string) $site['slug'], fmt_bytes((int) $site['size_bytes']));
+                }
+            } catch (\Throwable $e) {
+                fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+                return 1;
+            }
+        }
+
+        return $status;
+    }
+
+    private function stateBackup(): int
+    {
+        try {
+            $config = $this->config;
+            $log = new Logger(rtrim((string) $config->get('paths.logs'), '/') . '/maintenance.log', false);
+            $result = StateBackup::run($config, $log);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        echo 'State backup: ' . $result['path'] . ' (' . fmt_bytes($result['size_bytes']) . ')' . PHP_EOL;
+
+        foreach ($result['removed'] as $gone) {
+            echo 'Removed old state backup ' . $gone . PHP_EOL;
         }
 
         return 0;

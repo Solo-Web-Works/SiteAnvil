@@ -9,6 +9,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 
@@ -83,6 +84,12 @@ abstract class ItemManage implements Operation
             Wp::chown($config, $log, $path);
         } catch (\Throwable $e) {
             $log->warn('Could not give the site files to the web user: ' . $e->getMessage());
+        }
+
+        try {
+            Size::refresh(new Instances($pdo), $instance, $log, true);
+        } catch (\Throwable $e) {
+            $log->warn('Could not measure the site size: ' . $e->getMessage());
         }
 
         if ($failed !== []) {

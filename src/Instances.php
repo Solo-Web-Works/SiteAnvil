@@ -69,6 +69,11 @@ final class Instances
         $stmt->execute([$adminUser, $adminEmail, $sizeBytes, $id]);
     }
 
+    public function setSize(int $id, int $bytes): void
+    {
+        $this->pdo->prepare('UPDATE instances SET size_bytes = ? WHERE id = ?')->execute([max(0, $bytes), $id]);
+    }
+
     public function delete(int $id): void
     {
         $this->pdo->prepare('DELETE FROM instances WHERE id = ?')->execute([$id]);

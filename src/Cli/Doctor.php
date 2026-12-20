@@ -30,6 +30,12 @@ final class Doctor
 
         printf("\n%d failed, %d warnings, %d checks.\n", $fails, $warns, count($rows));
 
+        if ($fails > 0) {
+            echo PHP_EOL . 'Fix the failed checks above, then run doctor again.' . PHP_EOL;
+            echo 'Common fixes: sudo apt install php-zip php-mbstring; sudo bash install/install.sh;' . PHP_EOL;
+            echo '  sudo /srv/siteanvil/bin/siteanvil db:migrate' . PHP_EOL;
+        }
+
         return $fails > 0 ? 1 : 0;
     }
 
@@ -101,6 +107,15 @@ final class Doctor
             'backup directory',
             is_dir((string) $this->config->get('paths.backups')) ? self::OK : self::WARN,
             (string) $this->config->get('paths.backups')
+        );
+
+        $stateDir = rtrim((string) $this->config->get('paths.backups'), '/') . '/state';
+        $latestState = glob($stateDir . '/siteanvil-*.sql.gz') ?: [];
+        rsort($latestState);
+        $rows[] = $this->row(
+            'state backups',
+            $latestState === [] ? self::WARN : self::OK,
+            $latestState === [] ? 'none yet; run: siteanvil state:backup' : basename($latestState[0])
         );
 
         $missingTools = [];

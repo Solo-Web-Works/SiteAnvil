@@ -22,6 +22,7 @@ final class App
 {
     private const MAX_LOGIN_FAILS = 5;
     private const LOGIN_LOCK_SECONDS = 300;
+    private const MAX_POST_BYTES = 65536;
 
     public function __construct(
         private readonly Config $config,
@@ -35,6 +36,15 @@ final class App
 
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $path = $this->path();
+
+        if ($method === 'POST' && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > self::MAX_POST_BYTES) {
+            $this->render('notfound', [
+                'title' => 'Request too large',
+                'errorTitle' => 'Request too large',
+                'errorMessage' => 'The form data is too large. Send less text and try again.',
+            ], 413);
+            return;
+        }
 
         if ($path === '/login') {
             $method === 'POST' ? $this->loginPost() : $this->loginForm();
@@ -119,6 +129,16 @@ final class App
 
         if (preg_match('#^/sites/([a-z0-9-]{1,64})/restore$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteRestore($m[1]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/(start|stop)$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->siteState($m[1], $m[2]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/size$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->siteSize($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
@@ -495,12 +515,84 @@ final class App
             return;
         }
 
+        $logBase = rtrim((string) $site['path'], '/') . '/logs';
+
         $this->render('site_show', [
             'title' => (string) $site['slug'],
             'site' => $site,
             'backups' => (new Backups($this->pdo))->forInstance((int) $site['id'], 30),
             'jobs' => (new JobQueue($this->pdo))->forInstance((int) $site['id'], 10),
+            'errorLog' => LogTail::read($logBase . '/error.log', $logBase, 80),
+            'accessLog' => LogTail::read($logBase . '/access.log', $logBase, 80),
         ]);
+    }
+
+    private function siteState(string $slug, string $action): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        $status = (string) $site['status'];
+
+        if ($status !== 'running' && $status !== 'stopped') {
+            $this->session->flash("Site '{$slug}' is busy (status: {$status}). Wait for the current job to end.", 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        if ($action === 'stop' && $status === 'stopped') {
+            $this->session->flash("Site '{$slug}' is already stopped.", 'ok');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        if ($action === 'start' && $status === 'running') {
+            $this->session->flash("Site '{$slug}' is already running.", 'ok');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue('site_state', [
+            'slug' => $slug,
+            'action' => $action,
+        ], (int) $site['id']);
+
+        $verb = $action === 'start' ? 'Start' : 'Stop';
+        $this->session->flash("{$verb} job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
+    }
+
+    private function siteSize(string $slug): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue('measure_site', ['slug' => $slug], (int) $site['id']);
+
+        $this->session->flash("Size job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
     }
 
     private function siteDelete(string $slug): void

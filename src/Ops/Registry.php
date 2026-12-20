@@ -19,6 +19,8 @@ final class Registry
         'plugin_manage' => ManagePlugin::class,
         'theme_manage' => ManageTheme::class,
         'scan_site' => ScanSite::class,
+        'site_state' => SiteState::class,
+        'measure_site' => MeasureSite::class,
     ];
 
     /** @return list<string> */

@@ -84,6 +84,36 @@ final class Apache
         $log->info("Log directory {$dir}");
     }
 
+    /** Enable the vhost of a stopped site and reload Apache. */
+    public function enable(string $slug, Logger $log): void
+    {
+        $file = $this->file($slug);
+
+        if (!is_file($file)) {
+            throw new \RuntimeException(
+                "The vhost file is missing: {$file}. Write it again with: siteanvil site:vhost {$slug}"
+            );
+        }
+
+        $this->exec($log, [$this->bin('a2ensite'), $slug]);
+
+        $test = Process::run([$this->bin('apachectl'), 'configtest'], null, [], 60);
+
+        if (!$test->ok()) {
+            Process::run([$this->bin('a2dissite'), $slug], null, [], 60);
+            throw new \RuntimeException('Apache config test failed: ' . $test->output());
+        }
+
+        $this->reload($log);
+    }
+
+    /** Disable the vhost of a site without removing its file. */
+    public function disable(string $slug, Logger $log): void
+    {
+        $this->exec($log, [$this->bin('a2dissite'), $slug]);
+        $this->reload($log);
+    }
+
     /** Remove the vhost and reload Apache. Safe when the file is already gone. */
     public function remove(string $slug, Logger $log): bool
     {

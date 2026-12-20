@@ -63,11 +63,23 @@ final class Rules
 
     public static function email(mixed $value): string
     {
-        if (!is_string($value) || filter_var($value, FILTER_VALIDATE_EMAIL) === false) {
+        if (!is_string($value) || strlen($value) > 190 || filter_var($value, FILTER_VALIDATE_EMAIL) === false) {
             throw new \RuntimeException('Invalid admin email address.');
         }
 
         return $value;
+    }
+
+    /** Site start or stop action. */
+    public static function siteAction(mixed $value): string
+    {
+        $action = is_string($value) ? strtolower(trim($value)) : '';
+
+        if ($action !== 'start' && $action !== 'stop') {
+            throw new \RuntimeException("Unknown site action. Use 'start' or 'stop'.");
+        }
+
+        return $action;
     }
 
     /** Control plane login name. */
@@ -170,6 +182,12 @@ final class Rules
             $out[] = strtolower(trim($item));
         }
 
-        return array_values(array_unique($out));
+        $out = array_values(array_unique($out));
+
+        if (count($out) > 20) {
+            throw new \RuntimeException('Use at most 20 ' . $label . 's at once.');
+        }
+
+        return $out;
     }
 }

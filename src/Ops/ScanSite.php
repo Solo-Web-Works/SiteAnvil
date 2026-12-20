@@ -10,6 +10,7 @@ use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\Repo;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 
@@ -99,6 +100,12 @@ final class ScanSite implements Operation
             Wp::chown($config, $log, $path);
         } catch (\Throwable $e) {
             $log->warn('Could not give the site files to the web user: ' . $e->getMessage());
+        }
+
+        try {
+            Size::refresh(new Instances($pdo), $instance, $log, true);
+        } catch (\Throwable $e) {
+            $log->warn('Could not measure the site size: ' . $e->getMessage());
         }
 
         $log->info('Stored ' . count($items) . " item(s) for {$slug}");

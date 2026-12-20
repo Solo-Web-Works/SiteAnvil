@@ -17,25 +17,25 @@
     <input type="hidden" name="_token" value="<?= e($csrf) ?>">
 
     <label>Site name
-        <input type="text" name="slug" value="<?= e($values['slug']) ?>" placeholder="blog" required autofocus>
+        <input type="text" name="slug" value="<?= e($values['slug']) ?>" placeholder="blog" maxlength="32" required autofocus>
         <span class="hint">2 to 32 characters: a-z, 0-9 and "-". The URL becomes http://blog.<?= e($suffix) ?>.</span>
     </label>
 
     <label>WordPress admin user
-        <input type="text" name="admin_user" value="<?= e($values['admin_user']) ?>" required>
+        <input type="text" name="admin_user" value="<?= e($values['admin_user']) ?>" maxlength="60" required>
     </label>
 
     <label>Admin email <span class="optional">(optional)</span>
-        <input type="email" name="admin_email" value="<?= e($values['admin_email']) ?>" placeholder="me@example.com">
+        <input type="email" name="admin_email" value="<?= e($values['admin_email']) ?>" placeholder="me@example.com" maxlength="190">
     </label>
 
     <label>PHP version
-        <input type="text" name="php_version" value="<?= e($values['php_version']) ?>" required>
+        <input type="text" name="php_version" value="<?= e($values['php_version']) ?>" maxlength="8" required>
         <span class="hint">This server has PHP 8.5 only.</span>
     </label>
 
     <label>Plugins <span class="optional">(optional)</span>
-        <textarea name="plugins" rows="3" placeholder="classic-editor"><?= e($values['plugins']) ?></textarea>
+        <textarea name="plugins" rows="3" maxlength="2000" placeholder="classic-editor"><?= e($values['plugins']) ?></textarea>
         <span class="hint">One wordpress.org plugin slug per line, or split by commas. A bad slug is only a warning.</span>
     </label>
 

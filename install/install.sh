@@ -87,7 +87,7 @@ fi
 
 say "Directories"
 install -d -m 0755 "$APP_DIR" "$CONF_DIR"
-install -d -m 0755 "$LOG_DIR" "$LOG_DIR/jobs" "$BACKUP_DIR"
+install -d -m 0755 "$LOG_DIR" "$LOG_DIR/jobs" "$BACKUP_DIR" "$BACKUP_DIR/state"
 
 if [[ "$HAS_OLD" -eq 1 ]]; then
     if [[ "$NEW_LOGS" -eq 1 && -d "$OLD_LOG_DIR" ]]; then
@@ -226,7 +226,8 @@ fi
 say "Backup retention"
 # Remove old backups once a day. The backup job also prunes, so this only catches idle days.
 cat > /etc/cron.d/siteanvil-backup-prune <<'CRON'
-# SiteAnvil: remove backups older than the retention days.
+# SiteAnvil: save the control plane database, then remove backups older than the retention days.
+47 3 * * * root SITEANVIL_CONFIG=/etc/siteanvil/config.php /usr/bin/php /srv/siteanvil/bin/siteanvil state:backup >/dev/null 2>&1
 17 3 * * * root SITEANVIL_CONFIG=/etc/siteanvil/config.php /usr/bin/php /srv/siteanvil/bin/siteanvil backup:prune >/dev/null 2>&1
 CRON
 chmod 0644 /etc/cron.d/siteanvil-backup-prune

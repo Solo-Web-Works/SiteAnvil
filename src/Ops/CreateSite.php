@@ -12,6 +12,7 @@ use SiteAnvil\Site\Database;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
@@ -114,7 +115,9 @@ final class CreateSite implements Operation
                 throw new \RuntimeException("Could not add {$domain} to the hosts file.");
             }
 
-            $instances->markRunning($id, $adminUser, $adminEmail);
+            $size = Size::bytes($path);
+            $instances->markRunning($id, $adminUser, $adminEmail, $size);
+            $log->info("Site size: {$size} bytes");
         } catch (\Throwable $e) {
             $log->error("Create failed for {$slug}: " . $e->getMessage());
             $this->rollback($config, $log, $instances, $id, $slug, $path, $dbName);
