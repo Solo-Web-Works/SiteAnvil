@@ -91,6 +91,17 @@ final class Doctor
             '/usr/sbin/apache2ctl'
         );
 
+        $phpVersion = (string) $this->config->get('sites.php_version', '8.5');
+        $fpmBin = (string) $this->config->get('fpm.bin', '/usr/sbin/php-fpm') . $phpVersion;
+        $poolDir = rtrim((string) $this->config->get('fpm.etc', '/etc/php'), '/') . '/' . $phpVersion . '/fpm/pool.d';
+        $fpmOk = is_executable($fpmBin) && is_dir($poolDir);
+
+        $rows[] = $this->row(
+            'php-fpm',
+            $fpmOk ? self::OK : self::FAIL,
+            $fpmOk ? "PHP {$phpVersion}: {$fpmBin}, pools in {$poolDir}" : "not installed for PHP {$phpVersion}; sudo apt install php{$phpVersion}-fpm"
+        );
+
         $rows[] = $this->row(
             'web root',
             is_dir((string) $this->config->get('paths.webroot')) ? self::OK : self::FAIL,

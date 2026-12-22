@@ -11,6 +11,7 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
@@ -187,6 +188,7 @@ final class RestoreSite implements Operation
             Meta::write($asSlug, $domain, $php, $dbName, $path);
             Wp::chown($config, $log, $path);
 
+            (new Fpm($config))->install($asSlug, $php, $path, $log);
             (new Apache($config))->install($asSlug, $domain, $path, $php, $log);
 
             if (!$hosts->add($domain, $asSlug)) {
@@ -196,7 +198,7 @@ final class RestoreSite implements Operation
             $instances->markRunning($id, $adminUser, $adminEmail, Size::bytes($path));
         } catch (\Throwable $e) {
             $log->error("Restore as {$asSlug} failed: " . $e->getMessage());
-            $this->rollback($config, $log, $instances, $id, $asSlug, $path, $dbName);
+            $this->rollback($config, $log, $instances, $id, $asSlug, $path, $dbName, $php);
             throw $e;
         }
 
@@ -322,7 +324,8 @@ final class RestoreSite implements Operation
         int $id,
         string $slug,
         string $path,
-        string $dbName
+        string $dbName,
+        string $php = ''
     ): void {
         $log->warn("Rolling back site {$slug}");
 
@@ -330,6 +333,14 @@ final class RestoreSite implements Operation
             (new Apache($config))->remove($slug, $log);
         } catch (\Throwable $e) {
             $log->warn('Rollback: vhost not removed: ' . $e->getMessage());
+        }
+
+        if ($php !== '') {
+            try {
+                (new Fpm($config))->remove($slug, $php, $log);
+            } catch (\Throwable $e) {
+                $log->warn('Rollback: PHP-FPM pool not removed: ' . $e->getMessage());
+            }
         }
 
         try {

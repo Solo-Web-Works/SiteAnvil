@@ -3,6 +3,22 @@
 /** @var list<string> $items */
 /** @var list<array{site: string, job_id: int, job_status: string, job_error: ?string, items: list<array{item: string, status: string, error: ?string}>}> $groups */
 /** @var bool $polling */
+
+$isSiteState = (string) $run['kind'] === 'site';
+$statusCell = static function (?array $row, bool $jobDone): void {
+    ?>
+    <?php if ($row === null): ?>
+    <span class="muted">—</span>
+    <?php elseif ($row['status'] === 'queued' && $jobDone): ?>
+    <span class="badge badge-unknown">not run</span>
+    <?php else: ?>
+    <span class="<?= e(badge($row['status'])) ?>"><?= e($row['status']) ?></span>
+    <?php if ($row['error'] !== null && $row['error'] !== ''): ?>
+    <div class="err"><?= e($row['error']) ?></div>
+    <?php endif; ?>
+    <?php endif; ?>
+    <?php
+};
 ?>
 <h1>
     Bulk run #<?= e($run['id']) ?>
@@ -17,7 +33,9 @@
 <dl class="facts">
     <div><dt>Kind</dt><dd><?= e($run['kind']) ?></dd></div>
     <div><dt>Action</dt><dd><?= e($run['action']) ?></dd></div>
+    <?php if (!$isSiteState): ?>
     <div><dt>Items</dt><dd class="mono"><?= e(implode(', ', $items)) ?></dd></div>
+    <?php endif; ?>
     <div><dt>Sites</dt><dd><?= e(count($groups)) ?></dd></div>
     <div><dt>Created</dt><dd><?= e(fmt_time((string) $run['created_at'])) ?></dd></div>
 </dl>
@@ -34,9 +52,13 @@
     <tr>
         <th>Site</th>
         <th>Job</th>
+        <?php if ($isSiteState): ?>
+        <th>State</th>
+        <?php else: ?>
         <?php foreach ($items as $item): ?>
         <th class="mono"><?= e($item) ?></th>
         <?php endforeach; ?>
+        <?php endif; ?>
     </tr>
     </thead>
     <tbody>
@@ -57,21 +79,13 @@
             <div class="err"><?= e($group['job_error']) ?></div>
             <?php endif; ?>
         </td>
+        <?php if ($isSiteState): ?>
+        <td><?php $statusCell($group['items'][0] ?? null, $jobDone); ?></td>
+        <?php else: ?>
         <?php foreach ($items as $item): ?>
-        <?php $row = $byItem[$item] ?? null; ?>
-        <td>
-            <?php if ($row === null): ?>
-            <span class="muted">—</span>
-            <?php elseif ($row['status'] === 'queued' && $jobDone): ?>
-            <span class="badge badge-unknown">not run</span>
-            <?php else: ?>
-            <span class="<?= e(badge($row['status'])) ?>"><?= e($row['status']) ?></span>
-            <?php if ($row['error'] !== null && $row['error'] !== ''): ?>
-            <div class="err"><?= e($row['error']) ?></div>
-            <?php endif; ?>
-            <?php endif; ?>
-        </td>
+        <td><?php $statusCell($byItem[$item] ?? null, $jobDone); ?></td>
         <?php endforeach; ?>
+        <?php endif; ?>
     </tr>
     <?php endforeach; ?>
     </tbody>

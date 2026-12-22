@@ -9,6 +9,7 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
@@ -109,6 +110,7 @@ final class CreateSite implements Operation
 
             Meta::write($slug, $domain, $php, $dbName, $path);
             Wp::chown($config, $log, $path);
+            (new Fpm($config))->install($slug, $php, $path, $log);
             $apache->install($slug, $domain, $path, $php, $log);
 
             if (!$hosts->add($domain, $slug)) {
@@ -120,7 +122,7 @@ final class CreateSite implements Operation
             $log->info("Site size: {$size} bytes");
         } catch (\Throwable $e) {
             $log->error("Create failed for {$slug}: " . $e->getMessage());
-            $this->rollback($config, $log, $instances, $id, $slug, $path, $dbName);
+            $this->rollback($config, $log, $instances, $id, $slug, $path, $dbName, $php);
             throw $e;
         }
 
@@ -183,7 +185,8 @@ final class CreateSite implements Operation
         int $id,
         string $slug,
         string $path,
-        string $dbName
+        string $dbName,
+        string $php = ''
     ): void {
         $log->warn("Rolling back site {$slug}");
 
@@ -191,6 +194,14 @@ final class CreateSite implements Operation
             (new Apache($config))->remove($slug, $log);
         } catch (\Throwable $e) {
             $log->warn('Rollback: vhost not removed: ' . $e->getMessage());
+        }
+
+        if ($php !== '') {
+            try {
+                (new Fpm($config))->remove($slug, $php, $log);
+            } catch (\Throwable $e) {
+                $log->warn('Rollback: PHP-FPM pool not removed: ' . $e->getMessage());
+            }
         }
 
         try {

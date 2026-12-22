@@ -28,11 +28,12 @@ final class Bulk
      */
     public function queue(string $kind, string $action, array $items, array $siteSlugs): int
     {
-        $kind = Rules::kind($kind);
+        $kind = Rules::bulkKind($kind);
         $action = Rules::action($kind, $action);
-        $items = Rules::items($kind, $items);
+        $isSite = $kind === 'site';
+        $items = $isSite ? [] : Rules::items($kind, $items);
 
-        if ($items === []) {
+        if (!$isSite && $items === []) {
             throw new \RuntimeException('Give at least one ' . $kind . ' name.');
         }
 
@@ -64,16 +65,29 @@ final class Bulk
                 throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
             }
 
-            if ((string) $site['status'] !== 'running') {
+            $status = (string) $site['status'];
+
+            if ($isSite) {
+                if ($status !== 'running' && $status !== 'stopped') {
+                    throw new \RuntimeException(
+                        "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end."
+                    );
+                }
+            } elseif ($status !== 'running') {
                 throw new \RuntimeException(
-                    "Site '{$slug}' is not running (status: " . (string) $site['status'] . ').'
+                    "Site '{$slug}' is not running (status: {$status})."
                 );
             }
 
             $sites[] = $site;
         }
 
-        $type = $kind === 'theme' ? 'theme_manage' : 'plugin_manage';
+        $type = match ($kind) {
+            'site' => 'site_state',
+            'theme' => 'theme_manage',
+            default => 'plugin_manage',
+        };
+        $storedItems = $isSite ? $slugs : $items;
         $queue = new JobQueue($this->pdo);
 
         $this->pdo->beginTransaction();
@@ -82,7 +96,7 @@ final class Bulk
             $this->pdo->prepare('INSERT INTO bulk_runs (kind, action, items) VALUES (?, ?, ?)')->execute([
                 $kind,
                 $action,
-                json_encode($items, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                json_encode($storedItems, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
             ]);
             $runId = (int) $this->pdo->lastInsertId();
 
@@ -93,14 +107,20 @@ final class Bulk
 
             foreach ($sites as $site) {
                 $slug = (string) $site['slug'];
-                $jobId = $queue->enqueue($type, [
+                $payload = [
                     'slug' => $slug,
                     'run_id' => $runId,
                     'action' => $action,
-                    'items' => $items,
-                ], (int) $site['id']);
+                ];
 
-                foreach ($items as $item) {
+                if (!$isSite) {
+                    $payload['items'] = $items;
+                }
+
+                $jobId = $queue->enqueue($type, $payload, (int) $site['id']);
+
+                // A site start/stop run has one row per site, and the item is the site itself.
+                foreach ($isSite ? [$slug] : $items as $item) {
                     $result->execute([$runId, (int) $site['id'], $slug, $jobId, $item]);
                 }
             }

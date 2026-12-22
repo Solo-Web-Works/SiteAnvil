@@ -13,6 +13,7 @@ use SiteAnvil\Inventory;
 use SiteAnvil\JobQueue;
 use SiteAnvil\Migrator;
 use SiteAnvil\Site\Apache;
+use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\StateBackup;
 use SiteAnvil\Support\Logger;
@@ -71,8 +72,8 @@ final class Kernel
           site:create NAME  Create a site and wait for the worker.
           site:delete NAME  Delete a site and wait for the worker.
           site:vhost NAME   Write the vhost again, e.g. for the new log paths. --all does every site.
-          site:start NAME   Enable the vhost of a stopped site and wait.
-          site:stop NAME    Disable the vhost of a running site and wait.
+          site:start NAME   Enable the vhost of a stopped site and wait. --all starts every running or stopped site.
+          site:stop NAME    Disable the vhost of a running site and wait. --all stops every running or stopped site.
           site:size NAME    Measure the disk use of a site. --all does every site.
           backup NAME       Save the site files and database, then wait.
           restore NAME ID   Put a backup back. --as=other builds a new site from it.
@@ -96,6 +97,7 @@ final class Kernel
           site create blog --admin-user=keith --admin-email=me@localhost --plugin=classic-editor --no-wait
           site delete blog --keep-files --keep-db --no-wait
           site stop blog / site start blog
+          site stop --all / site start --all
           site size --all
 
         Site logs:
@@ -116,6 +118,7 @@ final class Kernel
           Theme actions: install, activate, remove.
           Remove deletes the plugin or theme files. An active theme is not deleted.
           For many sites at once, use the web page: http://siteanvil.test/bulk
+          The Bulk page also starts or stops many sites at once (kind: site).
 
         Versions:
           versions blog             Scan one site and print the installed and wordpress.org versions.
@@ -572,9 +575,13 @@ final class Kernel
 
             $log = new Logger(rtrim((string) $this->config->get('paths.logs'), '/') . '/maintenance.log', false);
             $apache = new Apache($this->config);
+            $fpm = new Fpm($this->config);
 
             foreach ($sites as $item) {
                 $itemSlug = (string) $item['slug'];
+
+                $pool = $fpm->install($itemSlug, (string) $item['php_version'], (string) $item['path'], $log);
+                echo 'PHP-FPM pool written for ' . $itemSlug . ': ' . $pool . PHP_EOL;
 
                 $apache->install(
                     $itemSlug,
@@ -598,6 +605,7 @@ final class Kernel
     /** @param list<string> $args */
     private function siteState(string $action, array $args): int
     {
+        $all = in_array('--all', $args, true);
         $slug = '';
         $wait = !in_array('--no-wait', $args, true);
 
@@ -615,6 +623,16 @@ final class Kernel
             $slug = $arg;
         }
 
+        if ($all) {
+            if ($slug !== '') {
+                fwrite(STDERR, "siteanvil: give a site name, or --all, not both." . PHP_EOL);
+
+                return 2;
+            }
+
+            return $this->siteStateAll($action, $wait);
+        }
+
         try {
             $slug = Rules::slug($slug);
         } catch (\RuntimeException $e) {
@@ -624,6 +642,58 @@ final class Kernel
         }
 
         return $this->queueSiteJob('site_state', ['slug' => $slug, 'action' => $action], $wait, $slug, null);
+    }
+
+    /** Start or stop every running or stopped site as one bulk run (one job per site). */
+    private function siteStateAll(string $action, bool $wait): int
+    {
+        try {
+            $pdo = Db::connect($this->config);
+            $slugs = [];
+
+            foreach ((new Instances($pdo))->all() as $site) {
+                if (in_array((string) $site['status'], ['running', 'stopped'], true)) {
+                    $slugs[] = (string) $site['slug'];
+                }
+            }
+
+            if ($slugs === []) {
+                throw new \RuntimeException('No running or stopped sites.');
+            }
+
+            $bulk = new Bulk($pdo);
+            $runId = $bulk->queue('site', $action, [], $slugs);
+            $jobIds = $bulk->jobIds($runId);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        echo "Queued bulk run #{$runId}: {$action} " . count($slugs) . ' site(s).' . PHP_EOL;
+
+        foreach ($jobIds as $jobId) {
+            echo "Job #{$jobId}." . PHP_EOL;
+        }
+
+        if (!$wait) {
+            echo 'Follow it with: siteanvil job:show ' . ($jobIds[0] ?? 0) . PHP_EOL;
+
+            return 0;
+        }
+
+        $queue = new JobQueue($pdo);
+        $status = 0;
+
+        foreach ($jobIds as $jobId) {
+            if ($this->waitForJob($queue, $jobId, 300) !== 0) {
+                $status = 1;
+            }
+        }
+
+        echo 'Result table: ' . rtrim((string) $this->config->get('web.base_url'), '/') . '/bulk/' . $runId . PHP_EOL;
+
+        return $status;
     }
 
     /** @param list<string> $args */

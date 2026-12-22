@@ -36,6 +36,7 @@ final class Apache
             '{{domain}}' => $domain,
             '{{path}}' => $path,
             '{{php}}' => $phpVersion,
+            '{{socket}}' => (new Fpm($this->config))->socket($slug),
         ]);
 
         $file = $this->file($slug);

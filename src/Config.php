@@ -11,7 +11,7 @@ namespace SiteAnvil;
  */
 final class Config
 {
-    public const VERSION = '0.7.0-m5';
+    public const VERSION = '0.8.0-m6';
 
     private const DEFAULTS = [
         'db' => [
@@ -44,6 +44,14 @@ final class Config
         ],
         'backups' => [
             'retention_days' => 7,
+        ],
+        'fpm' => [
+            'etc' => '/etc/php',
+            'run_dir' => '/run/php',
+            'bin' => '/usr/sbin/php-fpm',
+            'systemctl' => '/usr/bin/systemctl',
+            'service' => 'php%s-fpm',
+            'max_children' => 5,
         ],
     ];
 

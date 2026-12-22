@@ -720,9 +720,14 @@ final class App
      */
     private function bulkForm(array $errors = [], array $values = [], int $status = 200): void
     {
+        $allSites = (new Instances($this->pdo))->all();
         $sites = array_values(array_filter(
-            (new Instances($this->pdo))->all(),
+            $allSites,
             static fn (array $site): bool => (string) $site['status'] === 'running'
+        ));
+        $stateSites = array_values(array_filter(
+            $allSites,
+            static fn (array $site): bool => in_array((string) $site['status'], ['running', 'stopped'], true)
         ));
 
         if ($values === []) {
@@ -730,8 +735,9 @@ final class App
         }
 
         $this->render('bulk_form', [
-            'title' => 'Bulk plugins and themes',
+            'title' => 'Bulk actions',
             'sites' => $sites,
+            'stateSites' => $stateSites,
             'errors' => $errors,
             'values' => $values,
             'runs' => (new Bulk($this->pdo))->recentRuns(10),
@@ -760,7 +766,7 @@ final class App
         $sites = [];
 
         try {
-            $kind = Rules::kind($values['kind']);
+            $kind = Rules::bulkKind($values['kind']);
         } catch (\RuntimeException $e) {
             $errors[] = $e->getMessage();
         }
@@ -773,7 +779,7 @@ final class App
             }
         }
 
-        if ($errors === []) {
+        if ($errors === [] && $kind !== 'site') {
             try {
                 $items = Rules::items($kind, $this->splitList($values['items']));
 
@@ -802,8 +808,15 @@ final class App
                     continue;
                 }
 
-                if ((string) $site['status'] !== 'running') {
-                    $errors[] = "Site '{$slug}' is not running (status: " . (string) $site['status'] . ').';
+                $status = (string) $site['status'];
+
+                if ($kind === 'site') {
+                    if ($status !== 'running' && $status !== 'stopped') {
+                        $errors[] = "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end.";
+                        continue;
+                    }
+                } elseif ($status !== 'running') {
+                    $errors[] = "Site '{$slug}' is not running (status: {$status}).";
                     continue;
                 }
 

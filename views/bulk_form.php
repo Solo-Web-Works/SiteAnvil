@@ -1,5 +1,6 @@
 <?php
 /** @var list<array<string, mixed>> $sites */
+/** @var list<array<string, mixed>> $stateSites */
 /** @var list<string> $errors */
 /** @var array{kind: string, action: string, items: string, sites: list<string>} $values */
 /** @var list<array<string, mixed>> $runs */
@@ -7,23 +8,24 @@
 $selected = $values['sites'];
 $pluginActions = ['install' => 'Install', 'activate' => 'Activate', 'deactivate' => 'Deactivate', 'update' => 'Update', 'remove' => 'Remove'];
 $themeActions = ['install' => 'Install', 'activate' => 'Activate', 'remove' => 'Remove'];
+$siteActions = ['start' => 'Start', 'stop' => 'Stop'];
 
-$siteBoxes = static function (array $sites, array $selected): void {
+$siteBoxes = static function (array $sites, array $selected, bool $showStatus = false): void {
     ?>
     <fieldset>
         <legend>Sites</legend>
         <?php foreach ($sites as $site): ?>
         <label class="check">
             <input type="checkbox" name="sites[]" value="<?= e($site['slug']) ?>"<?= in_array((string) $site['slug'], $selected, true) ? ' checked' : '' ?>>
-            <?= e($site['slug']) ?>
+            <?= e($site['slug']) ?><?php if ($showStatus): ?> <span class="muted">(<?= e($site['status']) ?>)</span><?php endif; ?>
         </label>
         <?php endforeach; ?>
     </fieldset>
     <?php
 };
 ?>
-<h1>Bulk plugins and themes</h1>
-<p class="muted">Pick the sites and the items. The system makes one job per site. The result page shows one row per site and one column per item. Use <a href="/versions">Versions</a> to see the installed version of every plugin and theme on each site and the current version on wordpress.org.</p>
+<h1>Bulk actions</h1>
+<p class="muted">Pick the sites and the action. The system makes one job per site. The result page shows one row per site and one column per item. Use <a href="/versions">Versions</a> to see the installed version of every plugin and theme on each site and the current version on wordpress.org.</p>
 
 <?php if ($errors !== []): ?>
 <ul class="errors">
@@ -33,13 +35,36 @@ $siteBoxes = static function (array $sites, array $selected): void {
 </ul>
 <?php endif; ?>
 
-<?php if ($sites === []): ?>
+<?php if ($sites === [] && $stateSites === []): ?>
 <div class="empty">
     <p>No running sites. Create a site first.</p>
     <p><a class="btn" href="/sites/new">New site</a></p>
 </div>
 <?php else: ?>
 <div class="bulk-forms">
+    <?php if ($stateSites !== []): ?>
+    <form method="post" action="/bulk" class="card form">
+        <h2>Start or stop sites</h2>
+        <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+        <input type="hidden" name="kind" value="site">
+
+        <label>Action
+            <select name="action" required>
+                <?php foreach ($siteActions as $value => $label): ?>
+                <option value="<?= e($value) ?>"<?= $values['kind'] === 'site' && $values['action'] === $value ? ' selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </label>
+
+        <p class="muted">A stop disables the vhost. The files and the database stay in place. A start enables the vhost again.</p>
+
+        <?php $siteBoxes($stateSites, $selected, true); ?>
+
+        <button type="submit" class="btn">Run site action</button>
+    </form>
+    <?php endif; ?>
+
+    <?php if ($sites !== []): ?>
     <form method="post" action="/bulk" class="card form">
         <h2>Plugins</h2>
         <input type="hidden" name="_token" value="<?= e($csrf) ?>">
@@ -85,6 +110,7 @@ $siteBoxes = static function (array $sites, array $selected): void {
 
         <button type="submit" class="btn">Run theme action</button>
     </form>
+    <?php endif; ?>
 </div>
 <?php endif; ?>
 

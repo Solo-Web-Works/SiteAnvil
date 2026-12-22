@@ -44,4 +44,13 @@ return [
     'backups' => [
         'retention_days' => 7,
     ],
+
+    'fpm' => [
+        'etc' => '/etc/php',
+        'run_dir' => '/run/php',
+        'bin' => '/usr/sbin/php-fpm',
+        'systemctl' => '/usr/bin/systemctl',
+        'service' => 'php%s-fpm',
+        'max_children' => 5,
+    ],
 ];

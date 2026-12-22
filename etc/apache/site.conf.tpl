@@ -1,5 +1,5 @@
 # Managed by siteanvil. Do not edit by hand; changes are lost.
-# Site: {{slug}} (PHP {{php}})
+# Site: {{slug}} (PHP {{php}}, PHP-FPM pool socket {{socket}})
 <VirtualHost *:80>
     ServerName {{domain}}
     DocumentRoot {{path}}
@@ -9,6 +9,11 @@
         AllowOverride All
         Require all granted
         DirectoryIndex index.php
+
+        # PHP requests go to this site's own PHP-FPM pool, not to mod_php.
+        <FilesMatch \.php$>
+            SetHandler "proxy:unix:{{socket}}|fcgi://localhost"
+        </FilesMatch>
     </Directory>
 
     # Logs live in the site folder, next to the WordPress files.

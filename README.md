@@ -2,7 +2,7 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M5 (hardening and docs)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop, site log files and disk use on the site page, and a daily backup of the control plane database work over the same job queue as the CLI.
+Status: **M6 (per-site PHP-FPM pools and bulk start/stop)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool per site, site log files and disk use on the site page, and a daily backup of the control plane database work over the same job queue as the CLI.
 
 ## What works now
 
@@ -13,14 +13,14 @@ Status: **M5 (hardening and docs)**. Login, dashboard, new-site form, job pages 
   - Job page: state, error text, log tail, and it updates on its own while the job runs.
   - Site page: URL, paths, database, disk use, the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
   - Backups: **Back up now**, the backup list, and a restore form. Restore can overwrite the site or build a new site from the backup.
-  - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove) or themes (install, activate, remove). Each site gets one job. The run page shows a table with one row per site and one column per item, and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
+  - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove), themes (install, activate, remove), or **Start or stop sites**. Each site gets one job. The run page shows a table with one row per site and one column per item (for start/stop runs, one State column), and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
   - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. **Show only updates** filters the table. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
   - Account page: change your own password (current password, new password twice, 12 characters or more).
   - Theme: System, Light or Dark. System is the default and follows the operating system. The choice is saved in the browser.
 - `siteanvil site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. It waits for the worker and prints the admin password. A failed create rolls itself back.
 - `siteanvil site list` and `siteanvil site delete <slug>` — delete also takes `--keep-files` and `--keep-db`.
-- `siteanvil site:vhost <slug>` (or `--all`) — writes the vhost from the template again and reloads Apache. Use it after a template change.
-- `siteanvil site stop <slug>` and `siteanvil site start <slug>` — disable or enable the vhost. The files and the database stay in place. A stopped site has the status `stopped`.
+- `siteanvil site:vhost <slug>` (or `--all`) — writes the PHP-FPM pool and the vhost from the templates again, tests them, and reloads PHP-FPM and Apache. Use it after a template change or after an upgrade.
+- `siteanvil site stop <slug>` and `siteanvil site start <slug>` — disable or enable the vhost. The files and the database stay in place. A stopped site has the status `stopped`. Add `--all` to stop or start every running or stopped site as one bulk run (one job per site, result page at `/bulk/<id>`).
 - `siteanvil site size <slug>` (or `--all`) — measure the disk use of the site folder and store it on the site row. Create, restore, plugin/theme runs and version scans also update the size.
 - `siteanvil state:backup` — write a gzipped dump of the control plane database into `/var/backups/siteanvil/state/`. Old state backups are removed with the same retention days. The installer adds a daily cron entry at 03:47.
 - `siteanvil backup <slug>` — writes a `tar.gz` of the site files and a `gz` of the database into `/var/backups/siteanvil/<slug>/`, then prints the backup id. `--label=` adds a name.
@@ -48,7 +48,7 @@ sudo -u www-data php /srv/siteanvil/bin/siteanvil doctor   # optional: web user 
 php bin/siteanvil doctor                                   # uses config/config.php
 ```
 
-The first install prints the control plane password for the user `admin`. It is not shown again. To set a new one, sign in, open **Account**, and change it there. Without a browser:
+The install script also installs `php-fpm` for the server PHP version, enables the Apache `proxy` and `proxy_fcgi` modules, and writes the PHP-FPM pool and the vhost of every existing site. The first install prints the control plane password for the user `admin`. It is not shown again. To set a new one, sign in, open **Account**, and change it there. Without a browser:
 
 ```bash
 sudo /srv/siteanvil/bin/siteanvil user:passwd admin
@@ -65,6 +65,25 @@ The install script is safe to run again. Run it after every code change, because
 ### Upgrade from WP Dev
 
 If the server ran the earlier name, WP Dev, run the installer once from the project folder. It stops the old worker and removes the old sudo rule, cron job, helper and `wpdev.test` vhost. It copies `/etc/wpdev/config.php`, the old logs and backups to the new paths, and copies the `wpdev` state database into `siteanvil`. The old database, `/srv/wpdev` and `/etc/wpdev` stay in place as a backup. The `/etc/hosts` lines for the sites get the new `# siteanvil:<slug>` marker. Check `http://siteanvil.test` after the upgrade. On a computer that uses this control plane from afar, replace `wpdev.test` with `siteanvil.test` in its hosts file.
+
+### PHP-FPM pools
+
+Each site runs PHP in its own PHP-FPM pool, not in mod_php. This gives each site its own worker processes, its own socket and its own error log, and it lets each site use its own PHP version.
+
+- Pool file: `/etc/php/<version>/fpm/pool.d/siteanvil-<slug>.conf`
+- Socket: `/run/php/siteanvil-<slug>.sock`
+- The vhost sends `.php` requests to that socket with `SetHandler "proxy:unix:...|fcgi://localhost"`.
+- `pm.max_children` defaults to 5 (config `fpm.max_children`).
+- PHP errors from the site go to `<site>/logs/error.log`, the same file as before.
+
+The control plane `siteanvil.test` still runs on mod_php, so it keeps working without a pool. Creating a site needs PHP-FPM for the requested PHP version. If `php-fpm` is missing for a version, the create job fails with a clear message and rolls back.
+
+To move existing sites to their own pools, run the installer again or:
+
+```bash
+sudo /srv/siteanvil/bin/siteanvil site:vhost --all
+sudo systemctl reload-or-restart php8.5-fpm
+```
 
 ### Site logs
 
@@ -145,10 +164,10 @@ php bin/siteanvil job:list
 Five throwaway tests need no root and no network:
 
 - `.tmp/test-m1.sh` — site create and delete with a private MariaDB, a fake `wp` and stub Apache commands.
-- `.tmp/test-m2.sh` — the web UI with a private MariaDB and `php -S`. It covers login guards, CSRF, the new-site form, job JSON polling, the site page, delete options, the backup and restore forms, the account password form, the theme markup and the 404 pages.
+- `.tmp/test-m2.sh` — the web UI with a private MariaDB and `php -S`. It covers login guards, CSRF, the new-site form, job JSON polling, the site page, delete options, the backup and restore forms, the bulk pages (plugins, themes and start/stop sites), the account password form, the theme markup and the 404 pages.
 - `.tmp/test-m3.sh` — backup, restore in place, restore as a new site and pruning against a private MariaDB and the fake `wp`.
 - `.tmp/test-m4.sh` — bulk plugin and theme runs: one job per site across three sites, per-item ok and error rows, a partial failure, the CLI commands, bad input and bad job payloads. It also checks the version scan: stored installed and latest versions, update flags, the wordpress.org cache, the state compare, the updates filter and the `versions` CLI.
-- `.tmp/test-m5.sh` — site start and stop, size measurement, the 20-item limit, and the state database backup with pruning.
+- `.tmp/test-m5.sh` — site start and stop (one site and `--all`), PHP-FPM pool files and vhost handlers, wrong PHP version rolled back, size measurement, the 20-item limit, and the state database backup with pruning.
 
 The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers.
 
@@ -170,6 +189,11 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 | `paths.hosts` | Hosts file for the per-site lines | `/etc/hosts` |
 | `owner.user`, `owner.group` | Owner of site files | `www-data` |
 | `sites.domain_suffix`, `sites.php_version` | URL suffix and PHP version | `test`, `8.5` |
+| `fpm.etc` | PHP config root; pool files go in `<etc>/<version>/fpm/pool.d/` | `/etc/php` |
+| `fpm.run_dir` | Socket folder; one socket per site | `/run/php` |
+| `fpm.bin` | PHP-FPM binary prefix (the version is added) | `/usr/sbin/php-fpm` |
+| `fpm.systemctl`, `fpm.service` | How PHP-FPM is reloaded | `/usr/bin/systemctl`, `php%s-fpm` |
+| `fpm.max_children` | Worker processes per site pool | `5` |
 
 ## Decisions from the plan
 
@@ -219,4 +243,9 @@ install/install.sh     installer
 
 Hardening and docs: input checks with clear messages, a 64 KB limit on POST bodies, length limits in the new-site form, README and `siteanvil doctor` hints, and a daily backup of the control plane database (`siteanvil state:backup`).
 
-Next ideas: start/stop from the bulk page, a per-site PHP-FPM pool for more than one PHP version, and optional SSL.
+## M6 done
+
+- **Bulk start and stop**: the Bulk page has a **Start or stop sites** form. It makes one `site_state` job per site and a result page with one row per site. `siteanvil site start --all` and `siteanvil site stop --all` do the same from the command line. Migration `005_bulk_site_state.sql` adds the `site` bulk kind.
+- **PHP-FPM pool per site**: each site has a pool file in `/etc/php/<version>/fpm/pool.d/` and a socket in `/run/php/`. The vhost sends PHP requests to the pool. Create, restore as a new site, start and `site:vhost` write the pool; delete removes it; a failed create or restore removes it in the rollback. `doctor` checks PHP-FPM.
+
+Next ideas: optional SSL.

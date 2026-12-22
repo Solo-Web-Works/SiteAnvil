@@ -9,6 +9,7 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Support\Logger;
@@ -48,6 +49,13 @@ final class DeleteSite implements Operation
         $log->info("Deleting site {$slug} ({$path}, database {$dbName})");
 
         (new Apache($config))->remove($slug, $log);
+
+        try {
+            (new Fpm($config))->remove($slug, (string) $instance['php_version'], $log);
+        } catch (\Throwable $e) {
+            $log->warn('PHP-FPM pool not removed: ' . $e->getMessage());
+        }
+
         (new Hosts((string) $config->get('paths.hosts')))->remove($slug);
 
         if ($keepDb) {

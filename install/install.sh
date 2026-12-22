@@ -49,6 +49,17 @@ if ! php -m | grep -qi '^zip$'; then
     systemctl reload apache2 >/dev/null 2>&1 || true
 fi
 
+PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;')"
+
+say "PHP-FPM"
+# Each site gets its own PHP-FPM pool. The pool uses the PHP version of the site.
+if [[ ! -x "/usr/sbin/php-fpm${PHP_VER}" ]]; then
+    echo "Installing php${PHP_VER}-fpm (one worker pool per site)."
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "php${PHP_VER}-fpm" \
+        || echo "Could not install php${PHP_VER}-fpm. Install it by hand: sudo apt install php${PHP_VER}-fpm" >&2
+fi
+systemctl enable --now "php${PHP_VER}-fpm" >/dev/null 2>&1 || true
+
 if [[ "$HAS_OLD" -eq 1 ]]; then
     say "Old install cleanup"
     # Stop the old worker first, so it cannot write while the database is copied.
@@ -205,10 +216,12 @@ systemctl enable --now siteanvil-worker
 systemctl restart siteanvil-worker
 
 say "Apache"
-# The vhost uses Header, which needs mod_headers.
-if [[ ! -L /etc/apache2/mods-enabled/headers.load ]]; then
-    a2enmod headers >/dev/null
-fi
+# The siteanvil vhost uses Header (mod_headers). Site vhosts send PHP to PHP-FPM via proxy_fcgi.
+for mod in headers proxy proxy_fcgi; do
+    if [[ ! -L "/etc/apache2/mods-enabled/${mod}.load" ]]; then
+        a2enmod "$mod" >/dev/null
+    fi
+done
 install -m 0644 "$APP_DIR/etc/apache/siteanvil.test.conf" /etc/apache2/sites-available/siteanvil.test.conf
 a2ensite siteanvil.test >/dev/null
 if ! apache2ctl configtest; then
@@ -216,12 +229,17 @@ if ! apache2ctl configtest; then
     echo "Apache config test failed. The siteanvil.test site is now disabled." >&2
     exit 1
 fi
-systemctl reload apache2
+# A restart is needed after a2enmod, so the proxy modules are in use.
+systemctl restart apache2
 
 say "Hosts entry"
 if ! grep -q 'siteanvil\.test' /etc/hosts; then
     echo '127.0.0.1 siteanvil.test # siteanvil' >> /etc/hosts
 fi
+
+say "Site PHP-FPM pools"
+# Write the pool and the vhost of every site again. This moves old sites from mod_php to their pool.
+SITEANVIL_CONFIG="$CONF_DIR/config.php" php "$APP_DIR/bin/siteanvil" site:vhost --all || true
 
 say "Backup retention"
 # Remove old backups once a day. The backup job also prunes, so this only catches idle days.

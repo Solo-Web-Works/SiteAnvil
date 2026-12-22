@@ -141,10 +141,26 @@ final class Rules
         return $action === 'remove' ? 'delete' : $action;
     }
 
-    /** Allowed actions for a plugin or theme bulk run. */
+    /** Bulk run kind: plugin, theme or site (start/stop). */
+    public static function bulkKind(mixed $value): string
+    {
+        $kind = is_string($value) ? strtolower(trim($value)) : '';
+
+        if (!in_array($kind, ['plugin', 'theme', 'site'], true)) {
+            throw new \RuntimeException("Unknown bulk kind. Use 'plugin', 'theme' or 'site'.");
+        }
+
+        return $kind;
+    }
+
+    /** Allowed actions for a plugin, theme or site bulk run. */
     public static function action(string $kind, mixed $value): string
     {
-        $allowed = $kind === 'theme' ? self::THEME_ACTIONS : self::PLUGIN_ACTIONS;
+        $allowed = match ($kind) {
+            'theme' => self::THEME_ACTIONS,
+            'site' => ['start', 'stop'],
+            default => self::PLUGIN_ACTIONS,
+        };
         $action = is_string($value) ? strtolower(trim($value)) : '';
 
         if (!in_array($action, $allowed, true)) {
