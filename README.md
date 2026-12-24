@@ -2,7 +2,7 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M6 (per-site PHP-FPM pools and bulk start/stop)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool per site, site log files and disk use on the site page, and a daily backup of the control plane database work over the same job queue as the CLI.
+Status: **M7 (per-site PHP settings)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool per site, per-site PHP settings, site log files and disk use on the site page, and a daily backup of the control plane database work over the same job queue as the CLI.
 
 ## What works now
 
@@ -11,7 +11,7 @@ Status: **M6 (per-site PHP-FPM pools and bulk start/stop)**. Login, dashboard, n
   - Dashboard with all sites and the recent jobs.
   - New-site form: name, admin user, admin email, PHP version, plugins.
   - Job page: state, error text, log tail, and it updates on its own while the job runs.
-  - Site page: URL, paths, database, disk use, the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
+  - Site page: URL, paths, database, disk use, a **PHP settings** form (memory limit, max execution time, upload size, post size), the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
   - Backups: **Back up now**, the backup list, and a restore form. Restore can overwrite the site or build a new site from the backup.
   - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove), themes (install, activate, remove), or **Start or stop sites**. Each site gets one job. The run page shows a table with one row per site and one column per item (for start/stop runs, one State column), and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
   - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. **Show only updates** filters the table. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
@@ -21,6 +21,7 @@ Status: **M6 (per-site PHP-FPM pools and bulk start/stop)**. Login, dashboard, n
 - `siteanvil site list` and `siteanvil site delete <slug>` — delete also takes `--keep-files` and `--keep-db`.
 - `siteanvil site:vhost <slug>` (or `--all`) — writes the PHP-FPM pool and the vhost from the templates again, tests them, and reloads PHP-FPM and Apache. Use it after a template change or after an upgrade.
 - `siteanvil site stop <slug>` and `siteanvil site start <slug>` — disable or enable the vhost. The files and the database stay in place. A stopped site has the status `stopped`. Add `--all` to stop or start every running or stopped site as one bulk run (one job per site, result page at `/bulk/<id>`).
+- `siteanvil site:php <slug>` — show the PHP settings of one site. Add `--memory-limit=`, `--max-execution-time=`, `--upload-max-filesize=` and `--post-max-size=` to change them, or `--reset` to put the defaults back.
 - `siteanvil site size <slug>` (or `--all`) — measure the disk use of the site folder and store it on the site row. Create, restore, plugin/theme runs and version scans also update the size.
 - `siteanvil state:backup` — write a gzipped dump of the control plane database into `/var/backups/siteanvil/state/`. Old state backups are removed with the same retention days. The installer adds a daily cron entry at 03:47.
 - `siteanvil backup <slug>` — writes a `tar.gz` of the site files and a `gz` of the database into `/var/backups/siteanvil/<slug>/`, then prints the backup id. `--label=` adds a name.
@@ -84,6 +85,27 @@ To move existing sites to their own pools, run the installer again or:
 sudo /srv/siteanvil/bin/siteanvil site:vhost --all
 sudo systemctl reload-or-restart php8.5-fpm
 ```
+
+### Per-site PHP settings
+
+Each site has four PHP values of its own, stored in its state row (`instances.php_settings`) and written into its PHP-FPM pool as `php_admin_value` lines:
+
+| Setting | Default | Allowed |
+|---|---|---|
+| `memory_limit` | `256M` | 32M to 4096M |
+| `max_execution_time` | `30` | 5 to 3600 seconds |
+| `upload_max_filesize` | `64M` | 1M to 2048M |
+| `post_max_size` | `64M` | 1M to 2048M, at least `upload_max_filesize` |
+
+Sizes need a unit: `K`, `M` or `G`. Change them on the site page in the **PHP settings** form, or with the CLI:
+
+```bash
+sudo /srv/siteanvil/bin/siteanvil site:php blog
+sudo /srv/siteanvil/bin/siteanvil site:php blog --memory-limit=512M --max-execution-time=120 --upload-max-filesize=128M --post-max-size=128M
+sudo /srv/siteanvil/bin/siteanvil site:php blog --reset
+```
+
+A change is a `site_php` job. It saves the values, writes the pool file, tests it with `php-fpm -t` and reloads PHP-FPM. It works on running and stopped sites. `site:vhost` and `site start` write the same saved values, so a vhost rewrite does not lose them.
 
 ### Site logs
 
@@ -247,5 +269,9 @@ Hardening and docs: input checks with clear messages, a 64 KB limit on POST bodi
 
 - **Bulk start and stop**: the Bulk page has a **Start or stop sites** form. It makes one `site_state` job per site and a result page with one row per site. `siteanvil site start --all` and `siteanvil site stop --all` do the same from the command line. Migration `005_bulk_site_state.sql` adds the `site` bulk kind.
 - **PHP-FPM pool per site**: each site has a pool file in `/etc/php/<version>/fpm/pool.d/` and a socket in `/run/php/`. The vhost sends PHP requests to the pool. Create, restore as a new site, start and `site:vhost` write the pool; delete removes it; a failed create or restore removes it in the rollback. `doctor` checks PHP-FPM.
+
+## M7 done
+
+- **Per-site PHP settings**: each site has its own `memory_limit`, `max_execution_time`, `upload_max_filesize` and `post_max_size` (migration `006_php_settings.sql`). The site page has a **PHP settings** form, and the CLI has `siteanvil site:php`. A change is a `site_php` job: it validates the values, saves them, writes the site pool and reloads PHP-FPM. A failed write puts the old values back.
 
 Next ideas: optional SSL.

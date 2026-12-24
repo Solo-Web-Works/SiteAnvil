@@ -4,6 +4,7 @@
 /** @var list<array<string, mixed>> $jobs */
 /** @var string $errorLog */
 /** @var string $accessLog */
+/** @var array<string, string> $phpSettings */
 ?>
 <h1>
     <span class="mono"><?= e($site['slug']) ?></span>
@@ -42,6 +43,26 @@
     <div><dt>Size</dt><dd><?= e(fmt_bytes((int) $site['size_bytes'])) ?></dd></div>
     <div><dt>Created</dt><dd><?= e(fmt_time((string) $site['created_at'])) ?></dd></div>
 </dl>
+
+<h2>PHP settings</h2>
+<p class="muted">These values apply to this site only. Saving queues a job; PHP-FPM reloads in a moment.</p>
+<form method="post" action="/sites/<?= e($site['slug']) ?>/php" class="form">
+    <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+    <label>memory_limit
+        <input type="text" name="memory_limit" value="<?= e($phpSettings['memory_limit']) ?>" maxlength="8" pattern="\d+[KMGkmg]" required>
+    </label>
+    <label>max_execution_time (seconds)
+        <input type="text" name="max_execution_time" value="<?= e($phpSettings['max_execution_time']) ?>" maxlength="4" pattern="\d{1,4}" required>
+    </label>
+    <label>upload_max_filesize
+        <input type="text" name="upload_max_filesize" value="<?= e($phpSettings['upload_max_filesize']) ?>" maxlength="8" pattern="\d+[KMGkmg]" required>
+    </label>
+    <label>post_max_size
+        <input type="text" name="post_max_size" value="<?= e($phpSettings['post_max_size']) ?>" maxlength="8" pattern="\d+[KMGkmg]" required>
+    </label>
+    <p class="muted">Use a number with a unit: K, M or G. Example: 256M. post_max_size must be at least upload_max_filesize. Defaults: 256M, 30 seconds, 64M, 64M.</p>
+    <button type="submit" class="btn">Save PHP settings</button>
+</form>
 
 <h2>Logs</h2>
 <p class="muted">Files in <span class="mono"><?= e($site['path']) ?>/logs/</span>. The last 80 lines are shown. The web server refuses requests for this folder.</p>

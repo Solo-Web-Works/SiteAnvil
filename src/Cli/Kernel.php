@@ -14,6 +14,7 @@ use SiteAnvil\JobQueue;
 use SiteAnvil\Migrator;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
+use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\StateBackup;
 use SiteAnvil\Support\Logger;
@@ -41,6 +42,7 @@ final class Kernel
             'worker' => $this->worker($args),
             'site' => $this->site($args),
             'site:vhost' => $this->siteVhost($args),
+            'site:php' => $this->sitePhp($args),
             'backup' => $this->backup($args),
             'restore' => $this->restore($args),
             'backups' => $this->backups($args),
@@ -75,6 +77,7 @@ final class Kernel
           site:start NAME   Enable the vhost of a stopped site and wait. --all starts every running or stopped site.
           site:stop NAME    Disable the vhost of a running site and wait. --all stops every running or stopped site.
           site:size NAME    Measure the disk use of a site. --all does every site.
+          site:php NAME     Show the PHP settings of a site. Add options to change them, or --reset for the defaults.
           backup NAME       Save the site files and database, then wait.
           restore NAME ID   Put a backup back. --as=other builds a new site from it.
           backups NAME      List the backups of one site.
@@ -99,6 +102,9 @@ final class Kernel
           site stop blog / site start blog
           site stop --all / site start --all
           site size --all
+          site:php blog
+          site:php blog --memory-limit=512M --max-execution-time=120 --upload-max-filesize=128M --post-max-size=128M
+          site:php blog --reset
 
         Site logs:
           Each site writes logs/error.log and logs/access.log in its own folder.
@@ -580,7 +586,13 @@ final class Kernel
             foreach ($sites as $item) {
                 $itemSlug = (string) $item['slug'];
 
-                $pool = $fpm->install($itemSlug, (string) $item['php_version'], (string) $item['path'], $log);
+                $pool = $fpm->install(
+                    $itemSlug,
+                    (string) $item['php_version'],
+                    (string) $item['path'],
+                    $log,
+                    PhpSettings::fromRow($item)
+                );
                 echo 'PHP-FPM pool written for ' . $itemSlug . ': ' . $pool . PHP_EOL;
 
                 $apache->install(
@@ -694,6 +706,126 @@ final class Kernel
         echo 'Result table: ' . rtrim((string) $this->config->get('web.base_url'), '/') . '/bulk/' . $runId . PHP_EOL;
 
         return $status;
+    }
+
+    /**
+     * Show or change the PHP settings of one site.
+     *
+     * @param list<string> $args
+     */
+    private function sitePhp(array $args): int
+    {
+        $options = [
+            '--memory-limit' => 'memory_limit',
+            '--max-execution-time' => 'max_execution_time',
+            '--upload-max-filesize' => 'upload_max_filesize',
+            '--post-max-size' => 'post_max_size',
+        ];
+        $wait = !in_array('--no-wait', $args, true);
+        $reset = in_array('--reset', $args, true);
+        $slug = '';
+        $changes = [];
+
+        foreach ($args as $arg) {
+            if ($arg === '--no-wait' || $arg === '--reset') {
+                continue;
+            }
+
+            if (str_starts_with($arg, '--')) {
+                $pos = strpos($arg, '=');
+                $name = $pos === false ? $arg : substr($arg, 0, $pos);
+                $value = $pos === false ? '' : substr($arg, $pos + 1);
+
+                if (!isset($options[$name])) {
+                    fwrite(STDERR, "siteanvil: unknown option '{$name}'." . PHP_EOL);
+
+                    return 2;
+                }
+
+                $changes[$options[$name]] = $value;
+                continue;
+            }
+
+            if ($slug !== '') {
+                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
+
+                return 2;
+            }
+
+            $slug = $arg;
+        }
+
+        if ($slug === '') {
+            fwrite(STDERR, 'siteanvil: give a site name. Example: siteanvil site:php blog' . PHP_EOL);
+
+            return 2;
+        }
+
+        if ($reset && $changes !== []) {
+            fwrite(STDERR, 'siteanvil: use --reset alone, or give values.' . PHP_EOL);
+
+            return 2;
+        }
+
+        try {
+            $slug = Rules::slug($slug);
+        } catch (\RuntimeException $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 2;
+        }
+
+        try {
+            $instance = (new Instances(Db::connect($this->config)))->find($slug);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        if ($instance === null) {
+            fwrite(STDERR, "siteanvil: no such site '{$slug}'." . PHP_EOL);
+
+            return 1;
+        }
+
+        if ($changes === [] && !$reset) {
+            $this->printPhpSettings(PhpSettings::fromRow($instance));
+
+            return 0;
+        }
+
+        if ($reset) {
+            $settings = PhpSettings::defaults();
+        } else {
+            try {
+                $settings = PhpSettings::parse(array_merge(PhpSettings::fromRow($instance), $changes));
+            } catch (\RuntimeException $e) {
+                fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+                return 2;
+            }
+        }
+
+        $status = $this->queueSiteJob('site_php', ['slug' => $slug, 'settings' => $settings], $wait, $slug, null);
+
+        if ($status === 0 && $wait) {
+            $fresh = (new Instances(Db::connect($this->config)))->find($slug);
+
+            if ($fresh !== null) {
+                $this->printPhpSettings(PhpSettings::fromRow($fresh));
+            }
+        }
+
+        return $status;
+    }
+
+    /** @param array<string, string> $settings */
+    private function printPhpSettings(array $settings): void
+    {
+        foreach ($settings as $key => $value) {
+            printf("%-20s %s\n", $key, $value);
+        }
     }
 
     /** @param list<string> $args */

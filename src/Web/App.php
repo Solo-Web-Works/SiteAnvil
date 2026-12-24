@@ -11,6 +11,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\JobQueue;
+use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Support\LogTail;
 
@@ -139,6 +140,11 @@ final class App
 
         if (preg_match('#^/sites/([a-z0-9-]{1,64})/size$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteSize($m[1]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/php$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->sitePhp($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
@@ -524,7 +530,54 @@ final class App
             'jobs' => (new JobQueue($this->pdo))->forInstance((int) $site['id'], 10),
             'errorLog' => LogTail::read($logBase . '/error.log', $logBase, 80),
             'accessLog' => LogTail::read($logBase . '/access.log', $logBase, 80),
+            'phpSettings' => PhpSettings::fromRow($site),
         ]);
+    }
+
+    private function sitePhp(string $slug): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        $status = (string) $site['status'];
+
+        if ($status !== 'running' && $status !== 'stopped') {
+            $this->session->flash("Site '{$slug}' is busy (status: {$status}). Wait for the current job to end.", 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        try {
+            $settings = PhpSettings::parse([
+                'memory_limit' => $_POST['memory_limit'] ?? '',
+                'max_execution_time' => $_POST['max_execution_time'] ?? '',
+                'upload_max_filesize' => $_POST['upload_max_filesize'] ?? '',
+                'post_max_size' => $_POST['post_max_size'] ?? '',
+            ]);
+        } catch (\RuntimeException $e) {
+            $this->session->flash($e->getMessage(), 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue('site_php', [
+            'slug' => $slug,
+            'settings' => $settings,
+        ], (int) $site['id']);
+
+        $this->session->flash("PHP settings job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
     }
 
     private function siteState(string $slug, string $action): void

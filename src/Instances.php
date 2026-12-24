@@ -74,6 +74,11 @@ final class Instances
         $this->pdo->prepare('UPDATE instances SET size_bytes = ? WHERE id = ?')->execute([max(0, $bytes), $id]);
     }
 
+    public function setPhpSettings(int $id, string $json): void
+    {
+        $this->pdo->prepare('UPDATE instances SET php_settings = ? WHERE id = ?')->execute([$json, $id]);
+    }
+
     public function delete(int $id): void
     {
         $this->pdo->prepare('DELETE FROM instances WHERE id = ?')->execute([$id]);

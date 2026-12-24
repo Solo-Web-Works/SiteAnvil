@@ -20,3 +20,9 @@ pm.max_requests = 500
 php_admin_value[error_log] = {{path}}/logs/error.log
 php_admin_flag[log_errors] = on
 catch_workers_output = yes
+
+; Per-site PHP settings from SiteAnvil.
+php_admin_value[memory_limit] = {{memory_limit}}
+php_admin_value[max_execution_time] = {{max_execution_time}}
+php_admin_value[upload_max_filesize] = {{upload_max_filesize}}
+php_admin_value[post_max_size] = {{post_max_size}}

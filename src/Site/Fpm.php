@@ -42,10 +42,12 @@ final class Fpm
      * Write the pool file, test the PHP-FPM config and reload PHP-FPM.
      * An existing pool file is written again, so this is safe to call on start or after a template change.
      *
+     * @param array<string, mixed> $settings Per-site PHP settings. Missing keys use the defaults.
      * @return string The pool file path.
      */
-    public function install(string $slug, string $phpVersion, string $path, Logger $log): string
+    public function install(string $slug, string $phpVersion, string $path, Logger $log, array $settings = []): string
     {
+        $settings = PhpSettings::parse($settings);
         $version = Rules::phpVersion($phpVersion);
         $bin = $this->bin($version);
         $dir = $this->poolDir($version);
@@ -76,6 +78,10 @@ final class Fpm
             '{{socket}}' => $this->socket($slug),
             '{{path}}' => rtrim($path, '/'),
             '{{max_children}}' => (string) max(1, (int) $this->config->get('fpm.max_children', 5)),
+            '{{memory_limit}}' => $settings['memory_limit'],
+            '{{max_execution_time}}' => $settings['max_execution_time'],
+            '{{upload_max_filesize}}' => $settings['upload_max_filesize'],
+            '{{post_max_size}}' => $settings['post_max_size'],
         ]);
 
         $file = $this->poolFile($slug, $version);

@@ -11,6 +11,7 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
+use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Support\Logger;
@@ -102,7 +103,13 @@ final class SiteState implements Operation
             $log->info("Starting site {$slug}");
 
             // Make sure the site has its PHP-FPM pool. A site made before the pool change gets one here.
-            (new Fpm($config))->install($slug, (string) $instance['php_version'], $path, $log);
+            (new Fpm($config))->install(
+                $slug,
+                (string) $instance['php_version'],
+                $path,
+                $log,
+                PhpSettings::fromRow($instance)
+            );
 
             if (is_file($apache->file($slug))) {
                 $apache->enable($slug, $log);

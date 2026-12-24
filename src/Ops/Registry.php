@@ -20,6 +20,7 @@ final class Registry
         'theme_manage' => ManageTheme::class,
         'scan_site' => ScanSite::class,
         'site_state' => SiteState::class,
+        'site_php' => SitePhp::class,
         'measure_site' => MeasureSite::class,
     ];
 
