@@ -25,3 +25,4 @@
         Require all denied
     </Directory>
 </VirtualHost>
+{{ssl_vhost}}

@@ -23,6 +23,7 @@ return [
         'apachectl' => '/usr/sbin/apache2ctl',
         'a2ensite' => '/usr/sbin/a2ensite',
         'a2dissite' => '/usr/sbin/a2dissite',
+        'apache_mods' => '/etc/apache2/mods-enabled',
         'hosts' => '/etc/hosts',
         'wp_cli' => '/usr/local/bin/wp',
     ],
@@ -52,5 +53,11 @@ return [
         'systemctl' => '/usr/bin/systemctl',
         'service' => 'php%s-fpm',
         'max_children' => 5,
+    ],
+
+    'ssl' => [
+        'dir' => '/etc/siteanvil/ssl',
+        'days' => 825,
+        'openssl' => '/usr/bin/openssl',
     ],
 ];

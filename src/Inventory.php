@@ -258,4 +258,14 @@ final class Inventory
             "SELECT COUNT(*) FROM jobs WHERE type = 'scan_site' AND status IN ('queued','running')"
         )->fetchColumn() > 0;
     }
+
+    /** True while any WordPress core check job is queued or running. */
+    public function hasPendingCore(): bool
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM jobs
+             WHERE type = 'core_manage' AND status IN ('queued','running')
+               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = 'check'"
+        )->fetchColumn() > 0;
+    }
 }

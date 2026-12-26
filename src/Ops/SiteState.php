@@ -9,6 +9,7 @@ use SiteAnvil\Bulk;
 use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
+use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\PhpSettings;
@@ -114,8 +115,16 @@ final class SiteState implements Operation
             if (is_file($apache->file($slug))) {
                 $apache->enable($slug, $log);
             } else {
-                // The vhost file was removed. Write it again from the template.
-                $apache->install($slug, (string) $instance['domain'], $path, (string) $instance['php_version'], $log);
+                // The vhost file was removed. Write it again from the template,
+                // with the SSL vhost when a plugin has HTTPS on for this site.
+                $apache->install(
+                    $slug,
+                    (string) $instance['domain'],
+                    $path,
+                    (string) $instance['php_version'],
+                    $log,
+                    PluginManager::siteVhost($instance, $pdo)
+                );
             }
 
             $instances->setStatus($id, 'running');

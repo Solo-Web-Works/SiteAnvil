@@ -5,6 +5,7 @@
 /** @var string $errorLog */
 /** @var string $accessLog */
 /** @var array<string, string> $phpSettings */
+/** @var list<array{id: string, title: string, template: string, data: array<string, mixed>}> $pluginPanels */
 ?>
 <h1>
     <span class="mono"><?= e($site['slug']) ?></span>
@@ -63,6 +64,18 @@
     <p class="muted">Use a number with a unit: K, M or G. Example: 256M. post_max_size must be at least upload_max_filesize. Defaults: 256M, 30 seconds, 64M, 64M.</p>
     <button type="submit" class="btn">Save PHP settings</button>
 </form>
+
+<?php foreach ($pluginPanels as $panel): ?>
+<?php
+    $__panel = $panel;
+    (static function (array $__panel, array $__site, string $__csrf): void {
+        $site = $__site;
+        $csrf = $__csrf;
+        extract($__panel['data'], EXTR_SKIP);
+        require $__panel['template'];
+    })($__panel, $site, $csrf);
+?>
+<?php endforeach; ?>
 
 <h2>Logs</h2>
 <p class="muted">Files in <span class="mono"><?= e($site['path']) ?>/logs/</span>. The last 80 lines are shown. The web server refuses requests for this folder.</p>

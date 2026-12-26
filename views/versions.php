@@ -2,8 +2,10 @@
 /** @var list<array<string, mixed>> $sites */
 /** @var list<array{kind: string, name: string, title: string, sites: list<array<string, mixed>>}> $items */
 /** @var bool $onlyUpdates */
+/** @var bool $coreActive */
+/** @var list<array{slug: string, checked: bool, version: string, latest: string, update: bool, checked_at: string}> $coreRows */
 /** @var bool $polling */
-/** @var array{sites: int, plugins: int, themes: int, updates: int} $counts */
+/** @var array{sites: int, plugins: int, themes: int, updates: int, coreUpdates: int} $counts */
 
 $stateBadge = static function (array $row): string {
     if ($row['state'] === 'update') {
@@ -93,13 +95,54 @@ $table = static function (string $heading, string $kind) use ($items, $stateBadg
         <?php endforeach; ?>
     </fieldset>
     <button type="submit" class="btn">Scan versions</button>
-    <span class="hint">One job per site. The scan reads the installed list with WP-CLI and asks wordpress.org for the current version.</span>
+    <span class="hint">One job per site. The scan reads the installed list with WP-CLI and asks wordpress.org for the current version.<?php if ($coreActive): ?> It also checks the WordPress core version.<?php endif; ?></span>
 </form>
 <?php endif; ?>
 
 <?php if ($polling): ?>
 <p class="muted" id="poll-note">A scan is queued or running. This page reloads when it finishes.</p>
 <div data-poll-url="/versions.json" data-poll-ms="2000"></div>
+<?php endif; ?>
+
+<?php if ($coreActive): ?>
+<h2>WordPress core</h2>
+<p class="muted">The WordPress core version of each site. The core plugin checks it when you scan. To update the core, open the site page.</p>
+<?php if ($coreRows === []): ?>
+<p class="muted"><?= $onlyUpdates ? 'No WordPress core updates found.' : 'No sites yet.' ?></p>
+<?php else: ?>
+<div class="scroll">
+<table class="grid">
+    <thead>
+    <tr>
+        <th>Site</th>
+        <th>Installed</th>
+        <th>Latest</th>
+        <th>State</th>
+        <th>Checked</th>
+    </tr>
+    </thead>
+    <tbody>
+    <?php foreach ($coreRows as $row): ?>
+    <tr>
+        <td><a href="/sites/<?= e($row['slug']) ?>"><?= e($row['slug']) ?></a></td>
+        <td class="mono"><?= e($row['checked'] && $row['version'] !== '' ? $row['version'] : '—') ?></td>
+        <td class="mono"><?= e($row['checked'] && $row['latest'] !== '' ? $row['latest'] : '—') ?></td>
+        <td>
+            <?php if (!$row['checked']): ?>
+            <span class="badge badge-unknown">not checked</span>
+            <?php elseif ($row['update']): ?>
+            <span class="badge badge-queued">update available</span>
+            <?php else: ?>
+            <span class="badge badge-ok">up to date</span>
+            <?php endif; ?>
+        </td>
+        <td><?= e($row['checked'] && $row['checked_at'] !== '' ? fmt_time($row['checked_at']) : '—') ?></td>
+    </tr>
+    <?php endforeach; ?>
+    </tbody>
+</table>
+</div>
+<?php endif; ?>
 <?php endif; ?>
 
 <?php if ($items === []): ?>
@@ -113,7 +156,7 @@ $table = static function (string $heading, string $kind) use ($items, $stateBadg
 </div>
 <?php else: ?>
 <p class="actions">
-    <span class="muted"><?= e((string) $counts['sites']) ?> site(s) scanned, <?= e((string) $counts['plugins']) ?> plugin(s), <?= e((string) $counts['themes']) ?> theme(s), <?= e((string) $counts['updates']) ?> update(s) available.</span>
+    <span class="muted"><?= e((string) $counts['sites']) ?> site(s) scanned, <?= e((string) $counts['plugins']) ?> plugin(s), <?= e((string) $counts['themes']) ?> theme(s), <?= e((string) $counts['updates']) ?> update(s) available<?php if ($coreActive): ?>, <?= e((string) $counts['coreUpdates']) ?> core update(s) available<?php endif; ?>.</span>
     <?php if ($onlyUpdates): ?>
     <a class="btn btn-quiet" href="/versions">Show all items</a>
     <?php else: ?>

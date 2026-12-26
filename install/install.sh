@@ -98,6 +98,7 @@ fi
 
 say "Directories"
 install -d -m 0755 "$APP_DIR" "$CONF_DIR"
+install -d -m 0700 "$CONF_DIR/ssl"
 install -d -m 0755 "$LOG_DIR" "$LOG_DIR/jobs" "$BACKUP_DIR" "$BACKUP_DIR/state"
 
 if [[ "$HAS_OLD" -eq 1 ]]; then
@@ -120,6 +121,40 @@ chown -R root:root "$APP_DIR"
 find "$APP_DIR" -type d -exec chmod 0755 {} +
 find "$APP_DIR" -type f -exec chmod 0644 {} +
 chmod 0755 "$APP_DIR/bin/siteanvil" "$APP_DIR/bin/siteanvil-apply"
+
+say "AdminerEvo"
+# Database editor for the database plugin. One PHP file, downloaded from the AdminerEvo release.
+ADMINER_DIR="$APP_DIR/vendor/adminerevo"
+ADMINER_FILE="$ADMINER_DIR/adminer-4.8.4.php"
+ADMINER_URL="https://github.com/adminerevo/adminerevo/releases/download/v4.8.4/adminer-4.8.4.php"
+ADMINER_SHA256="e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149"
+if [[ -f "$ADMINER_FILE" ]]; then
+    echo "AdminerEvo is in place: $ADMINER_FILE"
+else
+    install -d -m 0755 "$ADMINER_DIR"
+    rm -f "$ADMINER_FILE.tmp"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 60 "$ADMINER_URL" -o "$ADMINER_FILE.tmp" || true
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 60 -O "$ADMINER_FILE.tmp" "$ADMINER_URL" || true
+    else
+        echo "curl or wget is needed to download AdminerEvo." >&2
+    fi
+    if [[ -f "$ADMINER_FILE.tmp" ]]; then
+        if echo "$ADMINER_SHA256  $ADMINER_FILE.tmp" | sha256sum -c - >/dev/null 2>&1; then
+            mv "$ADMINER_FILE.tmp" "$ADMINER_FILE"
+            echo "Downloaded AdminerEvo 4.8.4 to $ADMINER_FILE"
+        else
+            rm -f "$ADMINER_FILE.tmp"
+            echo "AdminerEvo download failed the checksum check. The database page will show a warning." >&2
+        fi
+    else
+        echo "Could not download AdminerEvo. The database page will show a warning. Get it from $ADMINER_URL" >&2
+    fi
+fi
+chown root:root "$ADMINER_DIR" "$ADMINER_FILE" 2>/dev/null || true
+chmod 0755 "$ADMINER_DIR" 2>/dev/null || true
+chmod 0644 "$ADMINER_FILE" 2>/dev/null || true
 
 if [[ ! -f "$CONF_DIR/db.pass" ]]; then
     say "Database password"
@@ -217,7 +252,8 @@ systemctl restart siteanvil-worker
 
 say "Apache"
 # The siteanvil vhost uses Header (mod_headers). Site vhosts send PHP to PHP-FPM via proxy_fcgi.
-for mod in headers proxy proxy_fcgi; do
+# The SSL plugin needs mod_ssl for the port 443 vhost.
+for mod in headers proxy proxy_fcgi ssl; do
     if [[ ! -L "/etc/apache2/mods-enabled/${mod}.load" ]]; then
         a2enmod "$mod" >/dev/null
     fi

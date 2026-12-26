@@ -1,0 +1,9 @@
+{
+    "id": "database",
+    "name": "Databases",
+    "description": "Show each site database and open it in AdminerEvo to browse and edit tables and rows.",
+    "version": "1.0.0",
+    "command": "database",
+    "page": true,
+    "class": "SiteAnvil\\Plugins\\Database\\Database"
+}

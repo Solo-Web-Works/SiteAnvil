@@ -2,7 +2,7 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M7 (per-site PHP settings)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool per site, per-site PHP settings, site log files and disk use on the site page, and a daily backup of the control plane database work over the same job queue as the CLI.
+Status: **M10 (database plugin)**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool per site, per-site PHP settings, site log files and disk use on the site page, a modular plugin system, a self-signed SSL plugin, a WordPress core update plugin, a site database page that opens AdminerEvo, and a daily backup of the control plane database work over the same job queue as the CLI.
 
 ## What works now
 
@@ -11,10 +11,11 @@ Status: **M7 (per-site PHP settings)**. Login, dashboard, new-site form, job pag
   - Dashboard with all sites and the recent jobs.
   - New-site form: name, admin user, admin email, PHP version, plugins.
   - Job page: state, error text, log tail, and it updates on its own while the job runs.
-  - Site page: URL, paths, database, disk use, a **PHP settings** form (memory limit, max execution time, upload size, post size), the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
+  - Site page: URL, paths, database, disk use, a **PHP settings** form (memory limit, max execution time, upload size, post size), a **WordPress core** panel (Check for updates, Update WordPress core), an **SSL (HTTPS)** panel (Enable HTTPS, Renew certificate, Disable HTTPS), the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
+  - Plugins page (**Plugins**): every control plane plugin with its version, state and a **Turn on** / **Turn off** button. A plugin that is on can show a panel on each site page. The SSL plugin also has an overview page at `/plugins/ssl`, the Core updates plugin has one at `/plugins/core`, and the Databases plugin adds the **Databases** page in the navigation at `/databases` with each site database and a link to AdminerEvo.
   - Backups: **Back up now**, the backup list, and a restore form. Restore can overwrite the site or build a new site from the backup.
   - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove), themes (install, activate, remove), or **Start or stop sites**. Each site gets one job. The run page shows a table with one row per site and one column per item (for start/stop runs, one State column), and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
-  - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. **Show only updates** filters the table. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
+  - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. When the Core updates plugin is on, the page also shows a **WordPress core** table and each scan checks the core version of the site too. **Show only updates** filters the tables. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
   - Account page: change your own password (current password, new password twice, 12 characters or more).
   - Theme: System, Light or Dark. System is the default and follows the operating system. The choice is saved in the browser.
 - `siteanvil site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. It waits for the worker and prints the admin password. A failed create rolls itself back.
@@ -22,6 +23,10 @@ Status: **M7 (per-site PHP settings)**. Login, dashboard, new-site form, job pag
 - `siteanvil site:vhost <slug>` (or `--all`) — writes the PHP-FPM pool and the vhost from the templates again, tests them, and reloads PHP-FPM and Apache. Use it after a template change or after an upgrade.
 - `siteanvil site stop <slug>` and `siteanvil site start <slug>` — disable or enable the vhost. The files and the database stay in place. A stopped site has the status `stopped`. Add `--all` to stop or start every running or stopped site as one bulk run (one job per site, result page at `/bulk/<id>`).
 - `siteanvil site:php <slug>` — show the PHP settings of one site. Add `--memory-limit=`, `--max-execution-time=`, `--upload-max-filesize=` and `--post-max-size=` to change them, or `--reset` to put the defaults back.
+- `siteanvil plugin:list`, `siteanvil plugin:enable <id>`, `siteanvil plugin:disable <id>` — list the control plane plugins and turn one on or off.
+- `siteanvil ssl` / `siteanvil ssl <slug>` — show the HTTPS state of every site or of one site. Add `enable`, `disable` or `renew` and a site name to change it. Example: `siteanvil ssl enable blog`.
+- `siteanvil core` / `siteanvil core <slug>` — show the WordPress core version of every site or of one site. Add `check` or `update` and a site name to change it. Example: `siteanvil core update blog`.
+- `siteanvil database` / `siteanvil database <slug>` — show the database of every site or of one site: name, database user, table count, size and the AdminerEvo link.
 - `siteanvil site size <slug>` (or `--all`) — measure the disk use of the site folder and store it on the site row. Create, restore, plugin/theme runs and version scans also update the size.
 - `siteanvil state:backup` — write a gzipped dump of the control plane database into `/var/backups/siteanvil/state/`. Old state backups are removed with the same retention days. The installer adds a daily cron entry at 03:47.
 - `siteanvil backup <slug>` — writes a `tar.gz` of the site files and a `gz` of the database into `/var/backups/siteanvil/<slug>/`, then prints the backup id. `--label=` adds a name.
@@ -107,6 +112,85 @@ sudo /srv/siteanvil/bin/siteanvil site:php blog --reset
 
 A change is a `site_php` job. It saves the values, writes the pool file, tests it with `php-fpm -t` and reloads PHP-FPM. It works on running and stopped sites. `site:vhost` and `site start` write the same saved values, so a vhost rewrite does not lose them.
 
+### Plugins
+
+SiteAnvil has a small plugin system. A plugin is one folder in `plugins/` with a manifest (`plugin.json`) and one PHP class. The manifest names the plugin id, its display name, its CLI command and its class:
+
+```
+plugins/ssl/plugin.json
+plugins/ssl/Ssl.php          class SiteAnvil\Plugins\Ssl\Ssl
+plugins/ssl/Ops/SslManage.php
+plugins/ssl/views/
+```
+
+A plugin can add:
+
+- worker operations to the allowlist (`ssl_manage` from the SSL plugin, `core_manage` from the Core updates plugin),
+- a panel on every site page (`sitePanel`),
+- web actions for one site (`siteAction`),
+- data for the site Apache vhost (`vhostData`, for example the certificate paths),
+- cleanup when a site is deleted (`siteDeleted`),
+- its own CLI command (`cli`),
+- its own web page at `/plugins/<id>` (`webPage`),
+- extra `doctor` checks (`doctorChecks`).
+
+The tables `plugins` and `site_plugins` (migration `007_plugins.sql`) hold the on/off state of each plugin and the per-site state of a plugin. A plugin is on by default. Turn it off on the **Plugins** page or with `siteanvil plugin:disable <id>`. A disabled plugin is hidden from the site pages and its CLI command and operations are refused. Existing vhosts and certificate files stay in place.
+
+### SSL plugin
+
+The first plugin is **SSL**. It gives each site a self-signed certificate for its `.test` domain and adds a port 443 virtual host to the site vhost. HTTP on port 80 keeps working, so the WordPress URL does not change.
+
+- Certificate folder: `/etc/siteanvil/ssl/<slug>/cert.pem` and `key.pem` (mode 0700 folder, 0600 key).
+- The site vhost gets a second `<VirtualHost *:443>` block with `SSLEngine on`, the certificate and key, the same `logs/` deny rule and the same PHP-FPM socket.
+- Enable, renew and disable are `ssl_manage` jobs. They work on running and stopped sites. A stopped site gets the new vhost file, but it is not enabled until you start the site.
+- The certificate names the site domain as both the subject (`CN`) and a subject alternative name (`DNS`). It is valid for `ssl.days` days (default 825).
+- `site:vhost` and `site start` write the same HTTPS block again while SSL is on for the site.
+- Delete a site removes its certificate folder.
+- The installer enables the Apache `ssl` module and creates `/etc/siteanvil/ssl`.
+
+```bash
+sudo /srv/siteanvil/bin/siteanvil ssl --all      # state of every site
+sudo /srv/siteanvil/bin/siteanvil ssl blog
+sudo /srv/siteanvil/bin/siteanvil ssl enable blog
+sudo /srv/siteanvil/bin/siteanvil ssl renew blog
+sudo /srv/siteanvil/bin/siteanvil ssl disable blog
+```
+
+Browsers warn about a self-signed certificate. Accept the warning for local development. The certificate is not signed by a public authority.
+
+### Core updates plugin
+
+The second plugin is **Core updates**. It reads the WordPress core version of a site with WP-CLI and updates the core to the latest release.
+
+- **Check for updates** runs `wp core version` and `wp core check-update`. The installed version, the latest version and the check time are stored in the `site_plugins` row of the site.
+- **Update WordPress core** runs `wp core update` and then `wp core update-db`. It stores the new version and the update time. If the database upgrade fails, the job shows a warning; the new core files stay in place.
+- Both actions work on running and stopped sites. They need the site files and the database.
+- The site page has a **WordPress core** panel. `/plugins/core` lists every site with its version and update state. A site that was never checked shows `not checked`.
+- The CLI command is `siteanvil core`.
+
+```bash
+sudo /srv/siteanvil/bin/siteanvil core
+sudo /srv/siteanvil/bin/siteanvil core blog
+sudo /srv/siteanvil/bin/siteanvil core check blog
+sudo /srv/siteanvil/bin/siteanvil core update blog
+```
+
+### Databases plugin
+
+The third plugin is **Databases**. It shows the database of each site: name, database user, table count and size. Each site has an **Open in AdminerEvo** button that opens AdminerEvo in a new tab and signs in to that site's database.
+
+- Page: `/databases`, in the top navigation. The plugin also has the page at `/plugins/database`.
+- AdminerEvo 4.8.4 is one PHP file: `/srv/siteanvil/vendor/adminerevo/adminer-4.8.4.php`. `install/install.sh` copies it from the source folder if present, or downloads it and checks its SHA-256 sum.
+- The wrapper at `/adminer/` needs a SiteAnvil login. It reads the site database login from the state database and starts an AdminerEvo session. AdminerEvo is not reachable without this wrapper.
+- The page and the wrapper work only while the Databases plugin is on. Turn it off in **Plugins** or with `siteanvil plugin:disable database`.
+- The CLI command is `siteanvil database`. `siteanvil database blog` shows one site and its AdminerEvo link.
+- `siteanvil doctor` checks that the AdminerEvo file is present.
+
+```bash
+sudo /srv/siteanvil/bin/siteanvil database
+sudo /srv/siteanvil/bin/siteanvil database blog
+```
+
 ### Site logs
 
 Each site writes two log files in its own folder:
@@ -183,13 +267,16 @@ php bin/siteanvil worker --once
 php bin/siteanvil job:list
 ```
 
-Five throwaway tests need no root and no network:
+Eight throwaway tests need no root and no network:
 
 - `.tmp/test-m1.sh` — site create and delete with a private MariaDB, a fake `wp` and stub Apache commands.
 - `.tmp/test-m2.sh` — the web UI with a private MariaDB and `php -S`. It covers login guards, CSRF, the new-site form, job JSON polling, the site page, delete options, the backup and restore forms, the bulk pages (plugins, themes and start/stop sites), the account password form, the theme markup and the 404 pages.
 - `.tmp/test-m3.sh` — backup, restore in place, restore as a new site and pruning against a private MariaDB and the fake `wp`.
 - `.tmp/test-m4.sh` — bulk plugin and theme runs: one job per site across three sites, per-item ok and error rows, a partial failure, the CLI commands, bad input and bad job payloads. It also checks the version scan: stored installed and latest versions, update flags, the wordpress.org cache, the state compare, the updates filter and the `versions` CLI.
-- `.tmp/test-m5.sh` — site start and stop (one site and `--all`), PHP-FPM pool files and vhost handlers, wrong PHP version rolled back, size measurement, the 20-item limit, and the state database backup with pruning.
+- `.tmp/test-m5.sh` — site start and stop (one site and `--all`), PHP-FPM pool files and vhost handlers, wrong PHP version rolled back, size measurement, the 20-item limit, per-site PHP settings, and the state database backup with pruning.
+- `.tmp/test-m8.sh` — the plugin system and the SSL plugin: plugin list, enable/disable, certificate files, HTTPS vhost block, keep on start and `site:vhost`, disable on a running and a stopped site, renew, refused payloads, plugin-off blocking and cert cleanup on delete.
+- `.tmp/test-m9.sh` — the Core updates plugin: core list and show, check with an update and without one, update with `wp core update` and `wp core update-db`, stopped sites, failed update keeps the old state, refused payloads, plugin-off blocking and row cleanup on delete.
+- `.tmp/test-m10.sh` — the Databases plugin: database list and show, table count, the `/databases` page and its navigation link, the AdminerEvo file check, the AdminerEvo wrapper (login gate, unknown site, first-hit sign-in, the site database tables, the stylesheet, plugin-off blocking) and the CLI.
 
 The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers.
 
@@ -216,6 +303,10 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 | `fpm.bin` | PHP-FPM binary prefix (the version is added) | `/usr/sbin/php-fpm` |
 | `fpm.systemctl`, `fpm.service` | How PHP-FPM is reloaded | `/usr/bin/systemctl`, `php%s-fpm` |
 | `fpm.max_children` | Worker processes per site pool | `5` |
+| `paths.apache_mods` | Apache enabled-module folder (`doctor` checks `ssl.load`) | `/etc/apache2/mods-enabled` |
+| `ssl.dir` | Certificate folders, one per site | `/etc/siteanvil/ssl` |
+| `ssl.days` | Days a self-signed certificate is valid | `825` |
+| `ssl.openssl` | openssl binary | `/usr/bin/openssl` |
 
 ## Decisions from the plan
 
@@ -234,12 +325,14 @@ bin/siteanvil              CLI entry
 bin/siteanvil-apply        privileged helper entry
 src/                   classes (Config, Db, JobQueue, Worker, Ops, Cli, Web, Support)
 views/                 HTML templates for the control plane
-public/                web document root (index.php, assets)
+public/                web document root (index.php, adminer/, assets)
+vendor/                downloaded AdminerEvo file (ignored by git; installed by install.sh)
 sql/                   migrations
 config/                config template and local config
 etc/apache/            vhost templates
 etc/sudoers.d/         sudoers rule
 systemd/               worker unit
+plugins/               control plane plugins (one folder each)
 install/install.sh     installer
 ```
 
@@ -253,12 +346,14 @@ install/install.sh     installer
 - Every POST needs a session with a CSRF token; the cookie is `HttpOnly` and `SameSite=Lax`. Responses block framing and inline script.
 - A password change takes effect on the next sign-in. Sessions that are already open stay open, so sign out on a shared computer.
 - Every POST request is limited to 64 KB. Larger requests get a 413 error.
+- SSL certificates are self-signed and stored in `/etc/siteanvil/ssl` (root-only). They protect nothing against a hostile network. Do not treat them as production HTTPS.
 - Site logs shown on the site page come from `<site>/logs/` only, up to the last 80 lines. The web server refuses browser requests for that folder.
 - A state backup holds the control plane database, including site database passwords, job history and user password hashes. `/var/backups/siteanvil` is root-only.
 - The theme choice is only in the browser (local storage). It is not part of the login.
 - A backup holds the site files, including `wp-config.php` with its database password. `/var/backups/siteanvil` is root-only. Do not copy backups to a shared place as they are.
 - A restore overwrites the site files and the database. In place, the worker writes a safety backup first and the job log names it. A restore does not sign WordPress users out unless the backup has other salts.
 - Each site runs as the same `www-data` user as the control plane. A hostile plugin can therefore read the state database and any site file. Limit the plugins you install.
+- AdminerEvo runs as `www-data` with the site database login. It opens only after a SiteAnvil sign-in and only while the Databases plugin is on. AdminerEvo 4.8.4 is the last release of the AdminerEvo fork.
 - Do not expose `siteanvil.test` to the internet. There is no SSL and no second factor.
 
 ## M5 done
@@ -274,4 +369,19 @@ Hardening and docs: input checks with clear messages, a 64 KB limit on POST bodi
 
 - **Per-site PHP settings**: each site has its own `memory_limit`, `max_execution_time`, `upload_max_filesize` and `post_max_size` (migration `006_php_settings.sql`). The site page has a **PHP settings** form, and the CLI has `siteanvil site:php`. A change is a `site_php` job: it validates the values, saves them, writes the site pool and reloads PHP-FPM. A failed write puts the old values back.
 
-Next ideas: optional SSL.
+## M8 done
+
+- **Plugin system**: plugins live in `plugins/<id>/` with a `plugin.json` manifest and one class. `src/Plugins/PluginManager.php` finds them, adds their worker operations to `src/Ops/Registry.php`, joins their site page panels, vhost data, site delete cleanup, CLI commands, web pages and doctor checks. Migration `007_plugins.sql` adds `plugins` (on/off state) and `site_plugins` (per-site enabled flag and JSON data). The **Plugins** page lists every plugin and turns it on or off. The CLI has `plugin:list`, `plugin:enable` and `plugin:disable`.
+- **SSL plugin**: the first plugin. It makes one self-signed certificate per site with `openssl`, writes a port 443 `<VirtualHost>` into the site vhost, and stores the certificate paths and dates in `site_plugins`. The site page has an **SSL (HTTPS)** panel, `/plugins/ssl` has an overview, and the CLI has `siteanvil ssl`. The worker operation `ssl_manage` handles enable, renew and disable with rollback on a failed vhost write. Delete removes the certificate folder. `install.sh` enables Apache `ssl` and creates `/etc/siteanvil/ssl`.
+
+## M9 done
+
+- **Core updates plugin**: the second plugin, in `plugins/core/`. It reads the WordPress core version of a site with `wp core version` and `wp core check-update`, stores the installed version, latest version, update flag and check time in `site_plugins`, and updates the core with `wp core update` and `wp core update-db`. Before an update it makes a backup with the label `before core update`; if the backup fails, the update stops. The site page has a **WordPress core** panel, `/plugins/core` has an overview, and the CLI has `siteanvil core [check|update] [SITE]`. When the plugin is on, the Versions page also shows the WordPress core version of each site and a scan checks the core version too. The worker operation `core_manage` checks and updates a running or stopped site, gives the files back to the web user and updates the site size. Version `0.11.0-m9`. Tests: `.tmp/test-m9.sh` and more checks in `.tmp/test-m2.sh`.
+
+## M10 done
+
+- **Databases plugin**: the third plugin, in `plugins/database/`. It shows each site database with name, user, table count and size, and a link to open the database in AdminerEvo. The page is `/databases`, in the top navigation. The CLI command is `siteanvil database [SITE]`.
+- **AdminerEvo**: `public/adminer/index.php` wraps AdminerEvo 4.8.4 (a single PHP file in `vendor/adminerevo/`, installed by `install.sh` with a SHA-256 check). The wrapper needs a SiteAnvil login, reads the site database login from the state database, starts an AdminerEvo session and signs in to the site database. The plugin must be on. `doctor` checks the AdminerEvo file.
+- Version `0.12.0-m10`. Tests: `.tmp/test-m10.sh`.
+
+Next ideas: per-site backup download, bulk core updates across sites.

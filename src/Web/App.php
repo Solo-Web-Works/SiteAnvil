@@ -11,6 +11,8 @@ use SiteAnvil\Config;
 use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\JobQueue;
+use SiteAnvil\Plugins\PluginManager;
+use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Support\LogTail;
@@ -113,6 +115,31 @@ final class App
             return;
         }
 
+        if ($path === '/databases') {
+            $this->databases();
+            return;
+        }
+
+        if ($path === '/plugins') {
+            $this->plugins();
+            return;
+        }
+
+        if (preg_match('#^/plugins/([a-z][a-z0-9-]{0,63})/(enable|disable)$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->pluginToggle($m[1], $m[2] === 'enable') : $this->redirect('/plugins');
+            return;
+        }
+
+        if (preg_match('#^/plugins/([a-z][a-z0-9-]{0,63})$#', $path, $m) === 1) {
+            $this->pluginShow($m[1]);
+            return;
+        }
+
+        if (preg_match('#^/sites/([a-z0-9-]{1,64})/plugin/([a-z][a-z0-9-]{0,63})/([a-z][a-z0-9-]{0,31})$#', $path, $m) === 1) {
+            $method === 'POST' ? $this->sitePluginAction($m[1], $m[2], $m[3]) : $this->redirect('/sites/' . $m[1]);
+            return;
+        }
+
         if (preg_match('#^/bulk/(\d+)$#', $path, $m) === 1) {
             $this->bulkShow((int) $m[1]);
             return;
@@ -201,7 +228,10 @@ final class App
             || $path === '/sites/new'
             || $path === '/bulk'
             || $path === '/versions'
+            || $path === '/databases'
+            || $path === '/plugins'
             || preg_match('#^/sites/[a-z0-9-]{1,64}$#', $path) === 1
+            || preg_match('#^/plugins/[a-z][a-z0-9-]{0,63}$#', $path) === 1
             || preg_match('#^/jobs/\d+$#', $path) === 1
             || preg_match('#^/bulk/\d+$#', $path) === 1;
     }
@@ -531,7 +561,142 @@ final class App
             'errorLog' => LogTail::read($logBase . '/error.log', $logBase, 80),
             'accessLog' => LogTail::read($logBase . '/access.log', $logBase, 80),
             'phpSettings' => PhpSettings::fromRow($site),
+            'pluginPanels' => PluginManager::sitePanels($site, $this->pdo),
         ]);
+    }
+
+    /* ------------------------------------------------------------ databases */
+
+    /** The databases page of the database plugin, reachable from the navigation. */
+    private function databases(): void
+    {
+        if (!PluginManager::isEnabled('database', $this->pdo)) {
+            $this->session->flash("Plugin 'database' is off. Turn it on first.", 'error');
+            $this->redirect('/plugins');
+            return;
+        }
+
+        $plugin = PluginManager::get('database');
+
+        if ($plugin === null) {
+            $this->notFound();
+            return;
+        }
+
+        $page = $plugin->webPage((new Instances($this->pdo))->all(), $this->pdo);
+
+        if ($page === null) {
+            $this->notFound();
+            return;
+        }
+
+        $data = is_array($page['data'] ?? null) ? $page['data'] : [];
+        $data['title'] = (string) ($page['title'] ?? 'Site databases');
+        $this->render((string) $page['template'], $data);
+    }
+
+    /* -------------------------------------------------------------- plugins */
+
+    private function plugins(): void
+    {
+        $rows = [];
+
+        foreach (PluginManager::manifests() as $id => $manifest) {
+            $manifest['enabled'] = PluginManager::isEnabled($id, $this->pdo);
+            $rows[] = $manifest;
+        }
+
+        $this->render('plugins', [
+            'title' => 'Plugins',
+            'plugins' => $rows,
+        ]);
+    }
+
+    private function pluginToggle(string $id, bool $enable): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/plugins');
+            return;
+        }
+
+        if (!isset(PluginManager::manifests()[$id])) {
+            $this->session->flash("Plugin '{$id}' does not exist.", 'error');
+            $this->redirect('/plugins');
+            return;
+        }
+
+        PluginManager::setEnabled($id, $enable, $this->pdo);
+        $this->session->flash("Plugin '{$id}' is " . ($enable ? 'on' : 'off') . '.', 'ok');
+        $this->redirect('/plugins');
+    }
+
+    private function pluginShow(string $id): void
+    {
+        $manifest = PluginManager::manifests()[$id] ?? null;
+        $plugin = PluginManager::get($id);
+
+        if ($manifest === null || $plugin === null || empty($manifest['page'])) {
+            $this->notFound();
+            return;
+        }
+
+        if (!PluginManager::isEnabled($id, $this->pdo)) {
+            $this->session->flash("Plugin '{$id}' is off. Turn it on first.", 'error');
+            $this->redirect('/plugins');
+            return;
+        }
+
+        $sites = (new Instances($this->pdo))->all();
+        $page = $plugin->webPage($sites, $this->pdo);
+
+        if ($page === null) {
+            $this->notFound();
+            return;
+        }
+
+        $data = is_array($page['data'] ?? null) ? $page['data'] : [];
+        $data['title'] = (string) ($page['title'] ?? $manifest['name']);
+        $this->render((string) $page['template'], $data);
+    }
+
+    private function sitePluginAction(string $slug, string $pluginId, string $action): void
+    {
+        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
+            $this->session->flash('Your session expired. Try again.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $site = (new Instances($this->pdo))->find($slug);
+
+        if ($site === null) {
+            $this->session->flash("Site '{$slug}' does not exist.", 'error');
+            $this->redirect('/');
+            return;
+        }
+
+        try {
+            $result = PluginManager::siteAction($pluginId, $action, $site, $_POST, $this->pdo);
+        } catch (\RuntimeException $e) {
+            $this->session->flash($e->getMessage(), 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $job = (string) ($result['job'] ?? '');
+        $payload = is_array($result['payload'] ?? null) ? $result['payload'] : [];
+
+        if ($job === '') {
+            $this->session->flash('The plugin did not name a job.', 'error');
+            $this->redirect('/sites/' . $slug);
+            return;
+        }
+
+        $id = (new JobQueue($this->pdo))->enqueue($job, $payload, (int) $site['id']);
+        $verb = (string) ($result['verb'] ?? ucfirst($action));
+        $this->session->flash("{$verb} job #{$id} is queued for '{$slug}'.", 'ok');
+        $this->redirect('/jobs/' . $id);
     }
 
     private function sitePhp(string $slug): void
@@ -966,17 +1131,51 @@ final class App
             }
         }
 
+        $coreActive = $this->coreActive();
+        $coreRows = [];
+        $coreUpdates = 0;
+
+        if ($coreActive) {
+            $sitePlugins = new SitePlugins($this->pdo);
+
+            foreach ((new Instances($this->pdo))->all() as $site) {
+                $data = $sitePlugins->state((int) $site['id'], 'core')['data'];
+                $checked = $data !== [];
+                $update = !empty($data['update']);
+
+                if ($onlyUpdates && !$update) {
+                    continue;
+                }
+
+                if ($update) {
+                    $coreUpdates++;
+                }
+
+                $coreRows[] = [
+                    'slug' => (string) $site['slug'],
+                    'checked' => $checked,
+                    'version' => (string) ($data['version'] ?? ''),
+                    'latest' => (string) ($data['latest'] ?? ''),
+                    'update' => $update,
+                    'checked_at' => (string) ($data['checked_at'] ?? ''),
+                ];
+            }
+        }
+
         $this->render('versions', [
             'title' => 'Plugin and theme versions',
             'sites' => $sites,
             'items' => $items,
             'onlyUpdates' => $onlyUpdates,
-            'polling' => $inventory->hasPending(),
+            'coreActive' => $coreActive,
+            'coreRows' => $coreRows,
+            'polling' => $inventory->hasPending() || ($coreActive && $inventory->hasPendingCore()),
             'counts' => [
                 'sites' => count($scannedSites),
                 'plugins' => $plugins,
                 'themes' => $themes,
                 'updates' => $updates,
+                'coreUpdates' => $coreUpdates,
             ],
         ]);
     }
@@ -1005,15 +1204,36 @@ final class App
             return;
         }
 
+        if ($this->coreActive()) {
+            $instances = new Instances($this->pdo);
+            $queue = new JobQueue($this->pdo);
+
+            foreach (array_keys($ids) as $slug) {
+                $site = $instances->find($slug);
+
+                if ($site !== null) {
+                    $queue->enqueue('core_manage', ['slug' => $slug, 'action' => 'check'], (int) $site['id']);
+                }
+            }
+        }
+
         $this->session->flash('Version scan queued for ' . count($ids) . ' site(s).', 'ok');
         $this->redirect('/versions');
     }
 
     private function versionsJson(): void
     {
+        $inventory = new Inventory($this->pdo);
+
         $this->json([
-            'finished' => !(new Inventory($this->pdo))->hasPending(),
+            'finished' => !$inventory->hasPending() && !($this->coreActive() && $inventory->hasPendingCore()),
         ]);
+    }
+
+    /** True when the core plugin is installed and on. */
+    private function coreActive(): bool
+    {
+        return PluginManager::isEnabled('core', $this->pdo) && PluginManager::get('core') !== null;
     }
 
     /* ----------------------------------------------------------------- jobs */

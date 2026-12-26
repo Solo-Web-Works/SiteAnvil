@@ -12,6 +12,7 @@ use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\JobQueue;
 use SiteAnvil\Migrator;
+use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\PhpSettings;
@@ -43,6 +44,9 @@ final class Kernel
             'site' => $this->site($args),
             'site:vhost' => $this->siteVhost($args),
             'site:php' => $this->sitePhp($args),
+            'plugin:list' => $this->pluginList($args),
+            'plugin:enable' => $this->pluginSetEnabled($args, true),
+            'plugin:disable' => $this->pluginSetEnabled($args, false),
             'backup' => $this->backup($args),
             'restore' => $this->restore($args),
             'backups' => $this->backups($args),
@@ -54,7 +58,7 @@ final class Kernel
             'user:create' => $this->userCreate($args),
             'user:passwd' => $this->userPasswd($args),
             'user:list' => $this->userList(),
-            default => $this->unknown($command),
+            default => $this->pluginOrUnknown($command, $args),
         };
     }
 
@@ -78,6 +82,11 @@ final class Kernel
           site:stop NAME    Disable the vhost of a running site and wait. --all stops every running or stopped site.
           site:size NAME    Measure the disk use of a site. --all does every site.
           site:php NAME     Show the PHP settings of a site. Add options to change them, or --reset for the defaults.
+          plugin:list       List the control plane plugins and their state.
+          plugin:enable ID  Turn a plugin on.
+          plugin:disable ID Turn a plugin off.
+          ssl [SITE]        Show the HTTPS state. Add enable, disable or renew and a site name to change it.
+          core [SITE]       Show the WordPress core version. Add check or update and a site name to change it.
           backup NAME       Save the site files and database, then wait.
           restore NAME ID   Put a backup back. --as=other builds a new site from it.
           backups NAME      List the backups of one site.
@@ -105,6 +114,19 @@ final class Kernel
           site:php blog
           site:php blog --memory-limit=512M --max-execution-time=120 --upload-max-filesize=128M --post-max-size=128M
           site:php blog --reset
+
+        Plugins, SSL and core updates:
+          ssl                       List every site and its HTTPS state.
+          ssl blog                  Show the HTTPS state of one site.
+          ssl enable blog           Make a self-signed certificate and add port 443 to the vhost.
+          ssl renew blog            Make a new certificate for the site.
+          ssl disable blog          Remove the certificate and the port 443 vhost.
+          core                      List every site and its WordPress core version.
+          core blog                 Show the core version of one site.
+          core check blog           Read the installed version and the latest wordpress.org version.
+          core update blog          Update WordPress core and upgrade its database.
+          The web pages are http://siteanvil.test/plugins, /plugins/ssl and /plugins/core
+          Turn a plugin on or off at http://siteanvil.test/plugins or with plugin:enable/disable.
 
         Site logs:
           Each site writes logs/error.log and logs/access.log in its own folder.
@@ -582,6 +604,7 @@ final class Kernel
             $log = new Logger(rtrim((string) $this->config->get('paths.logs'), '/') . '/maintenance.log', false);
             $apache = new Apache($this->config);
             $fpm = new Fpm($this->config);
+            $pdo = Db::connect($this->config);
 
             foreach ($sites as $item) {
                 $itemSlug = (string) $item['slug'];
@@ -600,7 +623,8 @@ final class Kernel
                     (string) $item['domain'],
                     (string) $item['path'],
                     (string) $item['php_version'],
-                    $log
+                    $log,
+                    PluginManager::siteVhost($item, $pdo)
                 );
 
                 echo 'Vhost written for ' . $itemSlug . ': ' . $apache->file($itemSlug) . PHP_EOL;
@@ -826,6 +850,85 @@ final class Kernel
         foreach ($settings as $key => $value) {
             printf("%-20s %s\n", $key, $value);
         }
+    }
+
+    /** @param list<string> $args */
+    private function pluginList(array $args): int
+    {
+        try {
+            $pdo = Db::connect($this->config);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        $plugins = PluginManager::manifests();
+
+        if ($plugins === []) {
+            echo 'No plugins found in ' . PluginManager::dir() . PHP_EOL;
+
+            return 0;
+        }
+
+        printf("%-8s %-8s %-5s %-8s %s\n", 'ID', 'VERSION', 'STATE', 'COMMAND', 'NAME');
+
+        foreach ($plugins as $id => $manifest) {
+            printf(
+                "%-8s %-8s %-5s %-8s %s\n",
+                $id,
+                $manifest['version'] !== '' ? $manifest['version'] : '-',
+                PluginManager::isEnabled($id, $pdo) ? 'on' : 'off',
+                $manifest['command'] !== '' ? $manifest['command'] : '-',
+                $manifest['name']
+            );
+        }
+
+        return 0;
+    }
+
+    /** @param list<string> $args */
+    private function pluginSetEnabled(array $args, bool $enabled): int
+    {
+        $id = strtolower(trim((string) ($args[0] ?? '')));
+
+        if ($id === '' || str_starts_with($id, '--')) {
+            fwrite(STDERR, 'siteanvil: give a plugin id. Example: siteanvil plugin:list' . PHP_EOL);
+
+            return 2;
+        }
+
+        if (!isset(PluginManager::manifests()[$id])) {
+            fwrite(STDERR, "siteanvil: plugin '{$id}' does not exist." . PHP_EOL);
+
+            return 1;
+        }
+
+        try {
+            PluginManager::setEnabled($id, $enabled, Db::connect($this->config));
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        echo "Plugin '{$id}' is " . ($enabled ? 'on' : 'off') . '.' . PHP_EOL;
+
+        return 0;
+    }
+
+    /** @param list<string> $args */
+    private function pluginOrUnknown(string $command, array $args): int
+    {
+        try {
+            $code = PluginManager::cliCommand($command, $args, $this->config);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+
+            return 1;
+        }
+
+        return $code ?? $this->unknown($command);
     }
 
     /** @param list<string> $args */

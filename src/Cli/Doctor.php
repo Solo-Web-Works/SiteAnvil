@@ -176,6 +176,10 @@ final class Doctor
         $rows[] = $this->databaseAdminCheck();
         $rows[] = $this->schemaCheck();
 
+        foreach (\SiteAnvil\Plugins\PluginManager::doctorChecks($this->config) as $row) {
+            $rows[] = $row;
+        }
+
         return $rows;
     }
 

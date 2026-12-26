@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace SiteAnvil\Ops;
 
+use SiteAnvil\Plugins\PluginManager;
+
 /**
  * The allowlist. Only these operations can be queued and only these can run through siteanvil-apply.
+ * Plugins add their own operations to this list.
  */
 final class Registry
 {
@@ -24,21 +27,29 @@ final class Registry
         'measure_site' => MeasureSite::class,
     ];
 
+    /** @return array<string, class-string<Operation>> */
+    public static function all(): array
+    {
+        return self::ALLOWED + PluginManager::operations();
+    }
+
     /** @return list<string> */
     public static function names(): array
     {
-        return array_keys(self::ALLOWED);
+        return array_keys(self::all());
     }
 
     public static function make(string $name): Operation
     {
-        if (!isset(self::ALLOWED[$name])) {
+        $allowed = self::all();
+
+        if (!isset($allowed[$name])) {
             throw new \RuntimeException(
                 "Unknown operation '{$name}'. Allowed: " . implode(', ', self::names())
             );
         }
 
-        $class = self::ALLOWED[$name];
+        $class = $allowed[$name];
 
         return new $class();
     }

@@ -17,10 +17,17 @@ require dirname(__DIR__) . '/src/autoload.php';
 // PHP built-in server (local test only): let it serve real files such as the CSS.
 if (PHP_SAPI === 'cli-server') {
     $requested = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
-    $file = __DIR__ . (is_string($requested) ? $requested : '/');
+    $requested = is_string($requested) ? $requested : '/';
+    $file = __DIR__ . $requested;
 
     if (is_file($file) && basename($file) !== 'index.php') {
         return false;
+    }
+
+    // Apache serves /adminer/ from its folder index. Do the same on the built-in server.
+    if (($requested === '/adminer' || str_starts_with($requested, '/adminer/')) && is_file(__DIR__ . '/adminer/index.php')) {
+        require __DIR__ . '/adminer/index.php';
+        exit;
     }
 }
 

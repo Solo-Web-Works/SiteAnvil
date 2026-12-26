@@ -11,7 +11,7 @@ namespace SiteAnvil;
  */
 final class Config
 {
-    public const VERSION = '0.9.0-m7';
+    public const VERSION = '0.12.0-m10';
 
     private const DEFAULTS = [
         'db' => [
@@ -28,6 +28,7 @@ final class Config
             'apachectl' => '/usr/sbin/apache2ctl',
             'a2ensite' => '/usr/sbin/a2ensite',
             'a2dissite' => '/usr/sbin/a2dissite',
+            'apache_mods' => '/etc/apache2/mods-enabled',
             'hosts' => '/etc/hosts',
             'wp_cli' => '/usr/local/bin/wp',
         ],
@@ -52,6 +53,11 @@ final class Config
             'systemctl' => '/usr/bin/systemctl',
             'service' => 'php%s-fpm',
             'max_children' => 5,
+        ],
+        'ssl' => [
+            'dir' => '/etc/siteanvil/ssl',
+            'days' => 825,
+            'openssl' => '/usr/bin/openssl',
         ],
     ];
 

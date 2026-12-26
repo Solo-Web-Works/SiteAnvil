@@ -17,12 +17,22 @@ final class Apache
     public function __construct(private readonly Config $config) {}
 
     /**
-     * Write the vhost, enable it, test the config and reload Apache.
+     * Write the vhost, enable it (unless told not to), test the config and reload Apache.
      *
+     * Extra data from plugins may add an HTTPS vhost: ['cert' => path, 'key' => path].
+     *
+     * @param array<string, mixed> $ssl
      * @return string The vhost file path.
      */
-    public function install(string $slug, string $domain, string $path, string $phpVersion, Logger $log): string
-    {
+    public function install(
+        string $slug,
+        string $domain,
+        string $path,
+        string $phpVersion,
+        Logger $log,
+        array $ssl = [],
+        bool $enable = true
+    ): string {
         $this->logDir($path, $log);
 
         $template = (string) @file_get_contents($this->template());
@@ -37,6 +47,7 @@ final class Apache
             '{{path}}' => $path,
             '{{php}}' => $phpVersion,
             '{{socket}}' => (new Fpm($this->config))->socket($slug),
+            '{{ssl_vhost}}' => $this->sslBlock($slug, $domain, $path, $phpVersion, $ssl),
         ]);
 
         $file = $this->file($slug);
@@ -51,19 +62,65 @@ final class Apache
 
         $log->info("Wrote vhost {$file}");
 
-        $this->exec($log, [$this->bin('a2ensite'), $slug]);
+        if ($enable) {
+            $this->exec($log, [$this->bin('a2ensite'), $slug]);
+        }
 
         $test = Process::run([$this->bin('apachectl'), 'configtest'], null, [], 60);
 
         if (!$test->ok()) {
             @unlink($file);
-            Process::run([$this->bin('a2dissite'), $slug], null, [], 60);
+
+            if ($enable) {
+                Process::run([$this->bin('a2dissite'), $slug], null, [], 60);
+            }
+
             throw new \RuntimeException('Apache config test failed: ' . $test->output());
         }
 
         $this->reload($log);
 
         return $file;
+    }
+
+    /**
+     * The HTTPS vhost block for a site, or empty text when the site has no SSL.
+     *
+     * @param array<string, mixed> $ssl
+     */
+    private function sslBlock(string $slug, string $domain, string $path, string $phpVersion, array $ssl): string
+    {
+        $cert = (string) ($ssl['cert'] ?? '');
+        $key = (string) ($ssl['key'] ?? '');
+
+        if ($cert === '' || $key === '') {
+            return '';
+        }
+
+        if (!is_file($cert)) {
+            throw new \RuntimeException("SSL certificate file is missing: {$cert}");
+        }
+
+        if (!is_file($key)) {
+            throw new \RuntimeException("SSL key file is missing: {$key}");
+        }
+
+        $file = Config::root() . '/etc/apache/site-ssl.conf.tpl';
+        $template = (string) @file_get_contents($file);
+
+        if ($template === '') {
+            throw new \RuntimeException('SSL vhost template is missing: ' . $file);
+        }
+
+        return strtr($template, [
+            '{{slug}}' => $slug,
+            '{{domain}}' => $domain,
+            '{{path}}' => $path,
+            '{{php}}' => $phpVersion,
+            '{{socket}}' => (new Fpm($this->config))->socket($slug),
+            '{{cert}}' => $cert,
+            '{{key}}' => $key,
+        ]);
     }
 
     /**

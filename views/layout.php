@@ -19,6 +19,8 @@
         <a href="/">Sites</a>
         <a href="/bulk">Bulk</a>
         <a href="/versions">Versions</a>
+        <a href="/databases">Databases</a>
+        <a href="/plugins">Plugins</a>
         <a href="/jobs">Jobs</a>
         <a href="/account">Account</a>
         <a class="btn btn-small" href="/sites/new">New site</a>
@@ -47,7 +49,7 @@
 <?php foreach ($flashes as $flash): ?>
     <p class="flash flash-<?= e($flash['type']) ?>"><?= e($flash['message']) ?></p>
 <?php endforeach; ?>
-<?php require __DIR__ . '/' . $view . '.php'; ?>
+<?php $__view = str_starts_with($view, '/') ? $view : __DIR__ . '/' . $view . '.php'; require $__view; ?>
 </main>
 
 <footer class="foot">SiteAnvil <?= e($version) ?> · job logs in <?= e($logDir) ?>/jobs</footer>

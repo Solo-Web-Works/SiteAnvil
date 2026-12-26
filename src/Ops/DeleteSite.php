@@ -7,6 +7,7 @@ namespace SiteAnvil\Ops;
 use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
+use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Database;
 use SiteAnvil\Site\Fpm;
@@ -49,6 +50,7 @@ final class DeleteSite implements Operation
         $log->info("Deleting site {$slug} ({$path}, database {$dbName})");
 
         (new Apache($config))->remove($slug, $log);
+        PluginManager::siteDeleted($config, $pdo, $instance, $log);
 
         try {
             (new Fpm($config))->remove($slug, (string) $instance['php_version'], $log);
