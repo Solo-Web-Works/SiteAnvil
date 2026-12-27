@@ -17,7 +17,7 @@ Status: **M10 (database plugin)**. Login, dashboard, new-site form, job pages wi
   - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove), themes (install, activate, remove), or **Start or stop sites**. Each site gets one job. The run page shows a table with one row per site and one column per item (for start/stop runs, one State column), and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
   - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. When the Core updates plugin is on, the page also shows a **WordPress core** table and each scan checks the core version of the site too. **Show only updates** filters the tables. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
   - Account page: change your own password (current password, new password twice, 12 characters or more).
-  - Theme: System, Light or Dark. System is the default and follows the operating system. The choice is saved in the browser.
+  - Layout: a left sidebar with the main pages and the development site list, a top bar with the server short info and quick links, and card panels for the dashboard. The default theme is Dark; System and Light are also in the theme picker. The choice is saved in the browser.
 - `siteanvil site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. It waits for the worker and prints the admin password. A failed create rolls itself back.
 - `siteanvil site list` and `siteanvil site delete <slug>` — delete also takes `--keep-files` and `--keep-db`.
 - `siteanvil site:vhost <slug>` (or `--all`) — writes the PHP-FPM pool and the vhost from the templates again, tests them, and reloads PHP-FPM and Apache. Use it after a template change or after an upgrade.
@@ -222,7 +222,7 @@ The install writes `127.0.0.1 siteanvil.test` and one line per site into the **s
 
 Open <http://siteanvil.test>, sign in, then use **New site**. The form writes a job; the job page shows the log and updates while the worker runs. To remove a site, open it, open **Delete this site**, tick the confirm box and submit.
 
-**Account** changes your control plane password. **Theme** in the top bar picks System, Light or Dark; System follows the operating system.
+**Account** changes your control plane password. **Theme** in the top bar picks Dark, Light or System; Dark is the default and System follows the operating system.
 
 ### Command line
 

@@ -1,5 +1,5 @@
 /*
- * Theme choice: light, dark or system (the default).
+ * Theme choice: light, dark or system. Dark is the default.
  * The value lives in localStorage; CSS does the rest through data-theme on <html>.
  * This script runs in <head>, so the correct theme is set before the first paint.
  */
@@ -10,9 +10,9 @@
     const read = () => {
         try {
             const saved = localStorage.getItem(KEY);
-            return choices.includes(saved) ? saved : 'system';
+            return choices.includes(saved) ? saved : 'dark';
         } catch (error) {
-            return 'system';
+            return 'dark';
         }
     };
 

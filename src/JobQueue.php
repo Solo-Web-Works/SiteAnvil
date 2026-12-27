@@ -89,6 +89,49 @@ final class JobQueue
         return $stmt->fetchAll();
     }
 
+    /**
+     * Job counts for each of the last days, plus totals for the dashboard.
+     *
+     * @return array{days: list<array{date: string, count: int}>, total: int, failed: int, active: int}
+     */
+    public function activity(int $days = 30): array
+    {
+        $days = max(7, min(90, $days));
+        $stmt = $this->pdo->prepare(
+            "SELECT DATE(created_at) AS day, COUNT(*) AS total,
+                    SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS failed
+             FROM jobs
+             WHERE created_at >= ?
+             GROUP BY DATE(created_at)"
+        );
+        $stmt->execute([date('Y-m-d 00:00:00', (int) strtotime('-' . ($days - 1) . ' days'))]);
+        $counts = [];
+        $failed = 0;
+
+        foreach ($stmt->fetchAll() as $row) {
+            $counts[(string) $row['day']] = (int) $row['total'];
+            $failed += (int) $row['failed'];
+        }
+
+        $points = [];
+
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $date = date('Y-m-d', strtotime("-{$i} days"));
+            $points[] = ['date' => $date, 'count' => $counts[$date] ?? 0];
+        }
+
+        $active = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')"
+        )->fetchColumn();
+
+        return [
+            'days' => $points,
+            'total' => array_sum(array_column($points, 'count')),
+            'failed' => $failed,
+            'active' => $active,
+        ];
+    }
+
     /** True when a create job for this slug is still queued or running. */
     public function hasPendingCreate(string $slug): bool
     {

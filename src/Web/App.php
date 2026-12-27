@@ -424,12 +424,56 @@ final class App
     private function dashboard(): void
     {
         $sites = (new Instances($this->pdo))->all();
-        $jobs = (new JobQueue($this->pdo))->recent(10);
+        $queue = new JobQueue($this->pdo);
+        $jobs = $queue->recent(10);
+        $activity = $queue->activity(30);
+
+        $today = date('Y-m-d');
+        $running = 0;
+        $newSitesToday = 0;
+        $databases = 0;
+        $newDbsToday = 0;
+        $sslCount = 0;
+        $sslOn = PluginManager::get('ssl') !== null && PluginManager::isEnabled('ssl', $this->pdo);
+        $sitePlugins = new SitePlugins($this->pdo);
+
+        foreach ($sites as $site) {
+            $createdToday = substr((string) ($site['created_at'] ?? ''), 0, 10) === $today;
+
+            if ((string) $site['status'] === 'running') {
+                $running++;
+            }
+
+            if ($createdToday) {
+                $newSitesToday++;
+            }
+
+            if ((string) ($site['db_name'] ?? '') !== '') {
+                $databases++;
+
+                if ($createdToday) {
+                    $newDbsToday++;
+                }
+            }
+
+            if ($sslOn && $sitePlugins->state((int) $site['id'], 'ssl')['enabled']) {
+                $sslCount++;
+            }
+        }
 
         $this->render('dashboard', [
             'title' => 'Sites',
             'sites' => $sites,
             'jobs' => $jobs,
+            'activity' => $activity,
+            'stats' => [
+                'running' => $running,
+                'newSitesToday' => $newSitesToday,
+                'databases' => $databases,
+                'newDbsToday' => $newDbsToday,
+                'ssl' => $sslCount,
+                'sslOn' => $sslOn,
+            ],
         ]);
     }
 
@@ -1323,6 +1367,23 @@ final class App
         $data['csrf'] = $this->session->csrf();
         $data['version'] = Config::VERSION;
         $data['logDir'] = $this->logDir();
+        $data['navSites'] = [];
+        $data['navSiteCount'] = 0;
+        $data['navSslEnabled'] = false;
+        $data['serverHost'] = gethostname() ?: 'server';
+        $data['serverPhp'] = (string) $this->config->get('sites.php_version');
+
+        if ($data['currentUser'] !== null) {
+            try {
+                $navSites = (new Instances($this->pdo))->all();
+                $data['navSites'] = $navSites;
+                $data['navSiteCount'] = count($navSites);
+                $data['navSslEnabled'] = PluginManager::get('ssl') !== null
+                    && PluginManager::isEnabled('ssl', $this->pdo);
+            } catch (\Throwable) {
+                // The page still renders when the navigation data cannot be read.
+            }
+        }
 
         extract($data, EXTR_SKIP);
 
