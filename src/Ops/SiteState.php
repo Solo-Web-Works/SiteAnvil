@@ -14,6 +14,7 @@ use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Support\Logger;
 
@@ -92,7 +93,7 @@ final class SiteState implements Operation
             return ['slug' => $slug, 'action' => 'stop', 'status' => 'stopped'];
         }
 
-        $path = (string) $instance['path'];
+        $path = SitePath::resolve($config, $instance, false);
 
         if ($status === 'running' && is_file($apache->file($slug))) {
             $log->info("Site {$slug} is already running");

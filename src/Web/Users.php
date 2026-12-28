@@ -19,6 +19,7 @@ final class Users
     }
 
     /** @return array<string, mixed>|null */
+    /** @return array<string, mixed>|null */
     public function find(string $username): ?array
     {
         $stmt = $this->pdo->prepare('SELECT * FROM users WHERE username = ?');
@@ -59,8 +60,14 @@ final class Users
 
     public function setPassword(int $id, string $password): void
     {
+        $this->setPasswordHash($id, password_hash($password, PASSWORD_DEFAULT));
+    }
+
+    /** Store an already hashed password. Used by the root worker password job. */
+    public function setPasswordHash(int $id, string $hash): void
+    {
         $this->pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-            ->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
+            ->execute([$hash, $id]);
     }
 
     public function touchLogin(int $id): void

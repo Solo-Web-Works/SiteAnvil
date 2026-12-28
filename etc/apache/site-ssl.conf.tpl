@@ -14,6 +14,11 @@
         Require all granted
         DirectoryIndex index.php
 
+        # Do not serve hidden metadata files such as .siteanvil.json or .htaccess.
+        <FilesMatch "^\\.">
+            Require all denied
+        </FilesMatch>
+
         # PHP requests go to this site's own PHP-FPM pool, not to mod_php.
         <FilesMatch \.php$>
             SetHandler "proxy:unix:{{socket}}|fcgi://localhost"

@@ -13,6 +13,8 @@ use SiteAnvil\Site\Database;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
+use SiteAnvil\Site\SiteUser;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 
@@ -38,13 +40,8 @@ final class DeleteSite implements Operation
         }
 
         $id = (int) $instance['id'];
-        $path = (string) $instance['path'];
+        $path = SitePath::resolve($config, $instance, false);
         $dbName = (string) $instance['db_name'];
-        $webroot = rtrim((string) $config->get('paths.webroot'), '/') . '/';
-
-        if (!str_starts_with($path, $webroot)) {
-            throw new \RuntimeException("Refusing to delete {$path}: it is not under {$webroot}.");
-        }
 
         $instances->setStatus($id, 'deleting');
         $log->info("Deleting site {$slug} ({$path}, database {$dbName})");
@@ -70,6 +67,7 @@ final class DeleteSite implements Operation
             $log->warn("Kept files in {$path} on request");
         } else {
             $this->removeFiles($log, $path);
+            SiteUser::remove($slug, $log);
         }
 
         $instances->delete($id);

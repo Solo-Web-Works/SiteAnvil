@@ -60,4 +60,8 @@ return [
         'days' => 825,
         'openssl' => '/usr/bin/openssl',
     ],
+
+    'app' => [
+        'secret' => '__APP_SECRET__',
+    ],
 ];

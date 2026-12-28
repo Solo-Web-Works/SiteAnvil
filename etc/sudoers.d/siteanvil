@@ -1,3 +1,0 @@
-# SiteAnvil privileged helper.
-# Only this one command may run without a password. The web layer cannot pass shell text.
-%sudo ALL=(root) NOPASSWD: /usr/sbin/siteanvil-apply

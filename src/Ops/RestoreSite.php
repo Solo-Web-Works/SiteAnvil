@@ -15,14 +15,18 @@ use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
+use SiteAnvil\Site\SiteUser;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
+use SiteAnvil\Support\Redact;
 
 /**
  * Puts a backup back on the same site, or builds a new site from it when "as" is set.
  * An in-place restore makes a safety backup first, because it overwrites files and data.
+ * Archives are checked for traversal, links and special files before root tar runs.
  */
 final class RestoreSite implements Operation
 {
@@ -44,10 +48,7 @@ final class RestoreSite implements Operation
         }
 
         $backup = $this->backupRow(new Backups($pdo), (int) $source['id'], $payload);
-
-        if (!is_file((string) $backup['files_path']) || !is_file((string) $backup['db_path'])) {
-            throw new \RuntimeException('The backup files are gone: ' . (string) $backup['files_path']);
-        }
+        $backup = $this->validateBackupFiles($config, $slug, $backup);
 
         if ($asSlug === '' || $asSlug === $slug) {
             return $this->inPlace($config, $log, $instances, $backup, $source);
@@ -78,6 +79,28 @@ final class RestoreSite implements Operation
     }
 
     /**
+     * Both backup files must be regular files inside the site's own backup folder.
+     *
+     * @param array<string, mixed> $backup
+     * @return array<string, mixed>
+     */
+    private function validateBackupFiles(Config $config, string $slug, array $backup): array
+    {
+        $root = rtrim((string) $config->get('paths.backups'), '/');
+        $dir = $root . '/' . $slug;
+
+        foreach (['files_path', 'db_path'] as $key) {
+            $file = (string) ($backup[$key] ?? '');
+
+            if (!SitePath::isFileInside($file, $dir, true)) {
+                throw new \RuntimeException("Refusing backup path outside the site backup folder: {$file}");
+            }
+        }
+
+        return $backup;
+    }
+
+    /**
      * @param array<string, mixed> $backup
      * @param array<string, mixed> $source
      * @return array<string, mixed>
@@ -86,43 +109,43 @@ final class RestoreSite implements Operation
     {
         $slug = (string) $source['slug'];
         $id = (int) $source['id'];
-        $path = (string) $source['path'];
-        $webroot = rtrim((string) $config->get('paths.webroot'), '/');
-
-        if (!str_starts_with($path, $webroot . '/')) {
-            throw new \RuntimeException("Refusing to restore into {$path}: it is not under {$webroot}.");
-        }
-
-        $log->info("Restoring {$slug} from backup #{$backup['id']} (" . basename((string) $backup['files_path']) . ')');
-        $log->info('Making a safety backup of the current state first');
-
-        $safety = (new BackupSite())->run(['slug' => $slug, 'label' => 'before restore'], $log);
-        $log->info('Safety backup #' . $safety['backup_id'] . ' is ready');
-
+        $path = SitePath::resolve($config, $source, false);
+        $webroot = dirname($path);
         $instances->setStatus($id, 'creating');
 
         try {
+            $log->info("Restoring {$slug} from backup #{$backup['id']} (" . basename((string) $backup['files_path']) . ')');
+            $log->info('Making a safety backup of the current state first');
+
+            $safety = (new BackupSite())->run(['slug' => $slug, 'label' => 'before restore'], $log);
+            $log->info('Safety backup #' . $safety['backup_id'] . ' is ready');
+
             $this->clearDir($log, $path);
-            $this->extract($log, (string) $backup['files_path'], $webroot, null);
+            $this->extract($log, (string) $backup['files_path'], $webroot, null, $slug, $path);
 
             if (!is_dir($path)) {
                 throw new \RuntimeException("Extracting the backup did not create {$path}.");
             }
 
+            SitePath::assertTreeSafe($path);
             $this->writeConfig($config, $log, $path, (string) $source['db_name'], (string) $source['db_user'], (string) $source['db_pass']);
             $this->importDatabase($config, $log, $path, (string) $backup['db_path']);
             Wp::chown($config, $log, $path);
 
             $instances->setStatus($id, 'running');
         } catch (\Throwable $e) {
-            $instances->setStatus($id, 'error', 'Restore failed: ' . $e->getMessage());
+            $instances->setStatus($id, 'error', 'Restore failed: ' . Redact::text($e->getMessage()));
             throw $e;
         }
+
+        $fresh = $instances->findById($id);
+        $source = $fresh ?? $source;
+        $source['path'] = $path;
 
         try {
             Size::refresh($instances, $source, $log, true);
         } catch (\Throwable $e) {
-            $log->warn('Could not measure the site size: ' . $e->getMessage());
+            $log->warn('Could not measure the site size: ' . Redact::text($e->getMessage()));
         }
 
         $log->info("Site {$slug} is back from backup #{$backup['id']}");
@@ -142,15 +165,15 @@ final class RestoreSite implements Operation
      */
     private function asNew(Config $config, Logger $log, PDO $pdo, Instances $instances, array $backup, array $source, string $asSlug): array
     {
-        $webroot = rtrim((string) $config->get('paths.webroot'), '/');
         $domain = $asSlug . '.' . (string) $config->get('sites.domain_suffix');
-        $path = $webroot . '/' . $asSlug;
-        $php = (string) $source['php_version'];
+        $path = SitePath::forCreate($config, $asSlug);
+        $php = Rules::phpVersion($source['php_version']);
         $dbName = Rules::dbName($asSlug);
         $dbPass = bin2hex(random_bytes(16));
         $adminUser = (string) $source['admin_user'];
         $adminEmail = (string) $source['admin_email'];
         $hosts = new Hosts((string) $config->get('paths.hosts'));
+        $sourceSlug = (string) $source['slug'];
 
         if ($instances->find($asSlug) !== null) {
             throw new \RuntimeException("Site '{$asSlug}' already exists. Choose another name.");
@@ -176,12 +199,14 @@ final class RestoreSite implements Operation
             'admin_email' => $adminEmail,
         ]);
 
-        $log->info("Building site {$asSlug} from backup #{$backup['id']} of {$source['slug']}");
+        $log->info("Building site {$asSlug} from backup #{$backup['id']} of {$sourceSlug}");
 
         try {
+            SiteUser::ensure($config, $asSlug, $log);
             Database::create(Db::admin($config), $dbName, $dbPass, $log);
             $this->makeDir($path);
-            $this->extract($log, (string) $backup['files_path'], $path, 1);
+            $this->extract($log, (string) $backup['files_path'], $path, 1, $sourceSlug, $path);
+            SitePath::assertTreeSafe($path);
             $this->writeConfig($config, $log, $path, $dbName, $dbName, $dbPass);
             $this->importDatabase($config, $log, $path, (string) $backup['db_path']);
             $this->replaceDomain($config, $log, $path, (string) $source['domain'], $domain);
@@ -197,7 +222,7 @@ final class RestoreSite implements Operation
 
             $instances->markRunning($id, $adminUser, $adminEmail, Size::bytes($path));
         } catch (\Throwable $e) {
-            $log->error("Restore as {$asSlug} failed: " . $e->getMessage());
+            $log->error("Restore as {$asSlug} failed: " . Redact::text($e->getMessage()));
             $this->rollback($config, $log, $instances, $id, $asSlug, $path, $dbName, $php);
             throw $e;
         }
@@ -205,7 +230,7 @@ final class RestoreSite implements Operation
         $log->info("Site {$asSlug} is ready at http://{$domain} (admin user {$adminUser})");
 
         return [
-            'restored' => (string) $source['slug'],
+            'restored' => $sourceSlug,
             'as' => $asSlug,
             'domain' => $domain,
             'url' => 'http://' . $domain,
@@ -215,11 +240,15 @@ final class RestoreSite implements Operation
 
     private function clearDir(Logger $log, string $path): void
     {
+        if (is_link($path)) {
+            throw new \RuntimeException("Refusing to clear symbolic link {$path}.");
+        }
+
         if (is_dir($path)) {
             $result = Process::run(['rm', '-rf', '--', $path], null, [], 600);
 
             if (!$result->ok()) {
-                throw new \RuntimeException('Cannot clear ' . $path . ': ' . $result->output());
+                throw new \RuntimeException('Cannot clear ' . $path . ': ' . Redact::text($result->output()));
             }
         }
 
@@ -229,17 +258,25 @@ final class RestoreSite implements Operation
 
     private function makeDir(string $path): void
     {
-        if (!is_dir($path) && !mkdir($path, 0755, true) && !is_dir($path)) {
+        if (is_link($path)) {
+            throw new \RuntimeException("Refusing to create symbolic link {$path}.");
+        }
+
+        if (!is_dir($path) && !mkdir($path, 0770, true) && !is_dir($path)) {
             throw new \RuntimeException("Cannot create {$path}.");
         }
     }
 
-    /** Unpack the archive. A strip of 1 drops the old site directory from the paths. */
-    private function extract(Logger $log, string $archive, string $target, ?int $strip): void
+    /**
+     * Check archive members, then unpack the archive with safe ownership and permission flags.
+     * A strip of 1 drops the old site directory from the paths.
+     */
+    private function extract(Logger $log, string $archive, string $target, ?int $strip, string $expectedTop, string $checkDir): void
     {
+        $this->assertArchiveSafe($log, $archive, $expectedTop);
         $this->makeDir($target);
 
-        $command = ['tar', '-xzf', $archive, '-C', $target];
+        $command = ['tar', '-xzf', $archive, '-C', $target, '--no-same-owner', '--no-same-permissions'];
 
         if ($strip !== null) {
             $command[] = '--strip-components=' . $strip;
@@ -249,15 +286,74 @@ final class RestoreSite implements Operation
         $result = Process::run($command, null, [], self::TIMEOUT);
 
         if (!$result->ok()) {
-            throw new \RuntimeException('tar failed: ' . $result->output());
+            throw new \RuntimeException('tar failed: ' . Redact::text($result->output()));
+        }
+
+        SitePath::assertTreeSafe($checkDir);
+    }
+
+    private function assertArchiveSafe(Logger $log, string $archive, string $expectedTop): void
+    {
+        $names = Process::run(['tar', '-tzf', $archive], null, [], 120);
+
+        if (!$names->ok()) {
+            throw new \RuntimeException('Cannot read the archive: ' . Redact::text($names->output()));
+        }
+
+        $lines = preg_split('/\R/', trim($names->stdout)) ?: [];
+        $seen = 0;
+
+        foreach ($lines as $name) {
+            if ($name === '') {
+                continue;
+            }
+
+            $seen++;
+
+            if (str_starts_with($name, '/') || str_contains($name, '\\')
+                || preg_match('/[\x00-\x1f\x7f]/', $name) === 1
+                || preg_match('#(^|/)\.\.(/|$)#', $name) === 1) {
+                throw new \RuntimeException('The archive contains an unsafe member name.');
+            }
+
+            $top = explode('/', rtrim($name, '/'))[0] ?? '';
+
+            if ($top !== $expectedTop) {
+                throw new \RuntimeException('The archive contains a member outside the site folder.');
+            }
+        }
+
+        if ($seen === 0) {
+            throw new \RuntimeException('The archive is empty.');
+        }
+
+        $verbose = Process::run(['tar', '-tvzf', $archive], null, [], 120);
+
+        if (!$verbose->ok()) {
+            throw new \RuntimeException('Cannot inspect the archive: ' . Redact::text($verbose->output()));
+        }
+
+        foreach (preg_split('/\R/', $verbose->stdout) ?: [] as $line) {
+            if ($line === '') {
+                continue;
+            }
+
+            if (preg_match('/^[lhbcps]/', $line) === 1 || str_contains($line, ' link to ') || str_contains($line, ' -> ')) {
+                throw new \RuntimeException('The archive contains a symbolic link, hard link or special file.');
+            }
         }
     }
 
     private function writeConfig(Config $config, Logger $log, string $path, string $dbName, string $dbUser, string $dbPass): void
     {
         $host = 'localhost:' . (string) $config->get('db.socket');
+        $configFile = $path . '/wp-config.php';
 
-        if (!is_file($path . '/wp-config.php')) {
+        if (is_link($configFile)) {
+            throw new \RuntimeException('wp-config.php is a symbolic link. Refusing to run it.');
+        }
+
+        if (!is_file($configFile)) {
             Wp::run($config, $log, $path, [
                 'config', 'create',
                 '--dbname=' . $dbName,
@@ -265,7 +361,6 @@ final class RestoreSite implements Operation
                 '--dbpass=' . $dbPass,
                 '--dbhost=' . $host,
                 '--skip-check',
-                '--allow-root',
                 '--quiet',
             ]);
 
@@ -273,7 +368,7 @@ final class RestoreSite implements Operation
         }
 
         foreach (['DB_NAME' => $dbName, 'DB_USER' => $dbUser, 'DB_PASSWORD' => $dbPass, 'DB_HOST' => $host] as $name => $value) {
-            Wp::run($config, $log, $path, ['config', 'set', $name, $value, '--allow-root', '--quiet']);
+            Wp::run($config, $log, $path, ['config', 'set', $name, $value, '--quiet']);
         }
 
         $log->info("Pointed wp-config.php at database {$dbName}");
@@ -287,14 +382,14 @@ final class RestoreSite implements Operation
             $result = Process::run(['gzip', '-dkf', $dump], null, [], self::TIMEOUT);
 
             if (!$result->ok()) {
-                throw new \RuntimeException('gunzip failed: ' . $result->output());
+                throw new \RuntimeException('gunzip failed: ' . Redact::text($result->output()));
             }
 
             $sql = substr($dump, 0, -3);
         }
 
         try {
-            Wp::run($config, $log, $path, ['db', 'import', $sql, '--allow-root', '--quiet'], self::TIMEOUT);
+            Wp::run($config, $log, $path, ['db', 'import', $sql, '--quiet'], self::TIMEOUT);
         } finally {
             if ($sql !== $dump) {
                 @unlink($sql);
@@ -312,7 +407,7 @@ final class RestoreSite implements Operation
         $log->info("Replacing {$from} with {$to} in the database");
 
         Wp::run($config, $log, $path, [
-            'search-replace', $from, $to, '--all-tables', '--allow-root', '--quiet',
+            'search-replace', $from, $to, '--all-tables', '--quiet',
         ], self::TIMEOUT);
     }
 
@@ -332,43 +427,45 @@ final class RestoreSite implements Operation
         try {
             (new Apache($config))->remove($slug, $log);
         } catch (\Throwable $e) {
-            $log->warn('Rollback: vhost not removed: ' . $e->getMessage());
+            $log->warn('Rollback: vhost not removed: ' . Redact::text($e->getMessage()));
         }
 
         if ($php !== '') {
             try {
                 (new Fpm($config))->remove($slug, $php, $log);
             } catch (\Throwable $e) {
-                $log->warn('Rollback: PHP-FPM pool not removed: ' . $e->getMessage());
+                $log->warn('Rollback: PHP-FPM pool not removed: ' . Redact::text($e->getMessage()));
             }
         }
 
         try {
             (new Hosts((string) $config->get('paths.hosts')))->remove($slug);
         } catch (\Throwable $e) {
-            $log->warn('Rollback: hosts line not removed: ' . $e->getMessage());
+            $log->warn('Rollback: hosts line not removed: ' . Redact::text($e->getMessage()));
         }
 
-        if (is_dir($path)) {
+        if (is_dir($path) && !is_link($path)) {
             $result = Process::run(['rm', '-rf', '--', $path], null, [], 300);
 
             if ($result->ok()) {
                 $log->info("Rollback: removed {$path}");
             } else {
-                $log->warn('Rollback: files not removed: ' . $result->output());
+                $log->warn('Rollback: files not removed: ' . Redact::text($result->output()));
             }
         }
+
+        SiteUser::remove($slug, $log);
 
         try {
             Database::drop(Db::admin($config), $dbName, $log);
         } catch (\Throwable $e) {
-            $log->warn('Rollback: database not dropped: ' . $e->getMessage());
+            $log->warn('Rollback: database not dropped: ' . Redact::text($e->getMessage()));
         }
 
         try {
             $instances->delete($id);
         } catch (\Throwable $e) {
-            $log->warn('Rollback: instance row not deleted: ' . $e->getMessage());
+            $log->warn('Rollback: instance row not deleted: ' . Redact::text($e->getMessage()));
         }
     }
 }

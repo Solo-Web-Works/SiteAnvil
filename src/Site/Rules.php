@@ -15,7 +15,7 @@ final class Rules
 
     public static function slug(mixed $value): string
     {
-        if (!is_string($value) || $value === '') {
+        if (!is_string($value) || $value === '' || strlen($value) > 32) {
             throw new \RuntimeException('Missing site name. Use a name like "blog".');
         }
 
@@ -45,8 +45,35 @@ final class Rules
 
     public static function phpVersion(mixed $value): string
     {
-        if (!is_string($value) || !preg_match('/^\d+\.\d+$/', $value)) {
+        if (!is_string($value) || strlen($value) > 5 || !preg_match('/^\d{1,2}\.\d{1,2}$/', $value)) {
             throw new \RuntimeException('Invalid PHP version. Use a value like 8.5.');
+        }
+
+        return $value;
+    }
+
+    /** Site domain: lower-case DNS labels with at least one dot. */
+    public static function domain(mixed $value): string
+    {
+        $domain = is_string($value) ? strtolower(trim($value)) : '';
+
+        if ($domain === '' || strlen($domain) > 128
+            || preg_match('/^(?=.{4,128}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/', $domain) !== 1) {
+            throw new \RuntimeException("Invalid domain '{$domain}'.");
+        }
+
+        return $domain;
+    }
+
+    /**
+     * A value that goes straight into a root-written Apache or PHP-FPM template.
+     * Reject control characters, whitespace, quotes, backslashes and comment markers.
+     */
+    public static function templateValue(string $label, mixed $value, int $max = 255): string
+    {
+        if (!is_string($value) || $value === '' || strlen($value) > $max
+            || preg_match('/[\x00-\x1f\x7f"\'\\\\#\s]/', $value) === 1) {
+            throw new \RuntimeException("Invalid {$label}.");
         }
 
         return $value;

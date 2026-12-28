@@ -5,9 +5,9 @@ declare(strict_types=1);
 /*
  * AdminerEvo wrapper for SiteAnvil.
  *
- * The browser must have a SiteAnvil login. With ?site=<slug> the wrapper reads
- * the site database login from the state database and signs in to AdminerEvo.
- * AdminerEvo itself is not reachable without this wrapper.
+ * The browser must have a SiteAnvil login. Opening a site database requires a POST
+ * from the Databases page with the control-plane CSRF token. AdminerEvo itself is
+ * not reachable without this wrapper.
  */
 
 use SiteAnvil\Config;
@@ -15,17 +15,23 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Web\Session;
+use SiteAnvil\Web\Users;
 
 $root = dirname(__DIR__, 2);
 
 require $root . '/src/autoload.php';
 
+header('X-Frame-Options: DENY');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+header('Cache-Control: no-store');
+header('Pragma: no-cache');
+
 $session = Session::start();
 $userId = $session->userId();
-// AdminerEvo starts a session of its own (adminer_sid), so close ours first.
-session_write_close();
 
 if ($userId === null) {
+    session_write_close();
     header('Location: /login', true, 303);
     exit;
 }
@@ -36,8 +42,6 @@ $adminerFile = $root . '/vendor/adminerevo/adminer-4.8.4.php';
 $fail = static function (int $status, string $heading, string $message): never {
     http_response_code($status);
     header('Content-Type: text/html; charset=utf-8');
-    header('X-Frame-Options: DENY');
-    header('X-Content-Type-Options: nosniff');
     echo '<!doctype html><html lang="en"><meta charset="utf-8"><title>SiteAnvil — ' . htmlspecialchars($heading, ENT_QUOTES, 'UTF-8') . '</title>'
         . '<h1>' . htmlspecialchars($heading, ENT_QUOTES, 'UTF-8') . '</h1>'
         . '<p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p>'
@@ -50,15 +54,24 @@ try {
     $pdo = Db::connect($config);
 } catch (\Throwable $e) {
     error_log('siteanvil adminer: ' . $e->getMessage());
+    session_write_close();
     $fail(500, 'SiteAnvil cannot start', 'The control plane cannot read its config file or reach its database.');
 }
 
+if ((new Users($pdo))->findById($userId) === null) {
+    $session->logout();
+    header('Location: /login', true, 303);
+    exit;
+}
+
 if (!PluginManager::isEnabled('database', $pdo)) {
+    session_write_close();
     header('Location: /plugins', true, 303);
     exit;
 }
 
 if (!is_file($adminerFile)) {
+    session_write_close();
     $fail(
         503,
         'AdminerEvo is not installed',
@@ -66,51 +79,96 @@ if (!is_file($adminerFile)) {
     );
 }
 
-$siteSlug = is_string($_GET['site'] ?? null) ? $_GET['site'] : '';
-$hasLogin = isset($_GET['username']);
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $isFile = isset($_GET['file']);
 
-// AdminerEvo asks for its CSS, JavaScript and images with ?file=....
-// Let those requests through to its own file handler. It runs before its session code.
+if ($isFile) {
+    $file = is_string($_GET['file'] ?? null) ? $_GET['file'] : '';
+
+    if (str_contains($file, '..')
+        || preg_match('#^[A-Za-z0-9_./-]+\.(css|js|png|gif|svg|ico|woff2?|ttf|eot)$#i', $file) !== 1) {
+        session_write_close();
+        $fail(400, 'Bad file request', 'That AdminerEvo asset name is not allowed.');
+    }
+}
+
+$siteSlug = '';
+
+if ($method === 'POST' && isset($_POST['site'])) {
+    if (!$session->checkCsrf($_POST['_token'] ?? null)) {
+        session_write_close();
+        $fail(400, 'Your session expired', 'Reload the Databases page and try again.');
+    }
+
+    $siteSlug = is_string($_POST['site']) ? trim($_POST['site']) : '';
+} elseif (is_string($_GET['site'] ?? null)) {
+    $siteSlug = trim($_GET['site']);
+}
+
+$hasLogin = isset($_GET['username']);
+$autoLogin = $method === 'POST' && $siteSlug !== '';
+
+// AdminerEvo sends its own navigation requests without our site parameter.
+// They still need a SiteAnvil login, and AdminerEvo checks its own session auth.
+$adminerFollowup = $siteSlug === '' && $hasLogin && isset($_GET['server']);
+
 if (!$isFile) {
-    if ($siteSlug === '') {
-        if (!$hasLogin) {
-            header('Location: /databases', true, 303);
-            exit;
-        }
-    } elseif (!$hasLogin) {
-        // First hit from the Databases page: sign in to this site's database.
+    if ($siteSlug === '' && !$adminerFollowup) {
+        session_write_close();
+        header('Location: /databases', true, 303);
+        exit;
+    }
+
+    if ($siteSlug !== '') {
         if (preg_match('/^[a-z0-9-]{1,64}$/', $siteSlug) !== 1) {
+            session_write_close();
             $fail(404, 'Site not found', 'That site name is not valid.');
         }
 
         $site = (new Instances($pdo))->find($siteSlug);
 
         if ($site === null) {
+            session_write_close();
             $fail(404, 'Site not found', 'That site is not managed by SiteAnvil.');
         }
 
-        $_POST['auth'] = [
-            'driver' => 'server',
-            'server' => 'localhost',
-            'username' => (string) $site['db_user'],
-            'password' => (string) $site['db_pass'],
-            'db' => (string) $site['db_name'],
-        ];
-    }
+        if (!$autoLogin && !$hasLogin) {
+            session_write_close();
+            $fail(403, 'Open AdminerEvo from the Databases page', 'Use the Open in AdminerEvo button so the request carries a CSRF token.');
+        }
 
-    // AdminerEvo uses its own PHP session (adminer_sid). PHP keeps SID defined after
-    // our session, so AdminerEvo would not start one. Start it here instead.
-    $_SESSION = [];
-    $sessionPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/adminer/'), PHP_URL_PATH);
-    $sessionPath = is_string($sessionPath) ? rtrim($sessionPath, '/') . '/' : '/adminer/';
+        if ($autoLogin) {
+            $_POST['auth'] = [
+                'driver' => 'server',
+                'server' => 'localhost',
+                'username' => (string) $site['db_user'],
+                'password' => (string) $site['db_pass'],
+                'db' => (string) $site['db_name'],
+            ];
+        }
+    } elseif (!$hasLogin) {
+        session_write_close();
+        $fail(403, 'Open AdminerEvo from the Databases page', 'Use the Open in AdminerEvo button so the request carries a CSRF token.');
+    }
+}
+
+// Close the control-plane session before AdminerEvo uses its own session.
+session_write_close();
+
+if (!$isFile) {
+    @ini_set('session.use_strict_mode', '1');
+    @ini_set('session.use_only_cookies', '1');
     session_name('adminer_sid');
-    $incoming = $_COOKIE['adminer_sid'] ?? '';
-    if (is_string($incoming) && preg_match('/^[A-Za-z0-9,-]{1,128}$/', $incoming) === 1) {
-        session_id($incoming);
+    $adminerCookie = $_COOKIE['adminer_sid'] ?? '';
+
+    if (is_string($adminerCookie) && preg_match('/^[A-Za-z0-9,-]{22,128}$/', $adminerCookie) === 1) {
+        session_id($adminerCookie);
     } else {
         session_id('');
     }
+
+    $sessionPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/adminer/'), PHP_URL_PATH);
+    $sessionPath = is_string($sessionPath) ? rtrim($sessionPath, '/') . '/' : '/adminer/';
     session_cache_limiter('');
     session_set_cookie_params([
         'lifetime' => 0,
@@ -120,6 +178,12 @@ if (!$isFile) {
         'samesite' => 'Lax',
     ]);
     session_start();
+
+    if ($autoLogin) {
+        // New automatic sign-in: drop any old AdminerEvo session data and rotate the ID.
+        $_SESSION = [];
+        session_regenerate_id(true);
+    }
 }
 
 require $adminerFile;

@@ -13,6 +13,7 @@ use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Plugins\Ssl\CertStore;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Support\Logger;
 
 /**
@@ -54,7 +55,7 @@ final class SslManage implements Operation
         }
 
         $domain = (string) $instance['domain'];
-        $path = (string) $instance['path'];
+        $path = SitePath::resolve($config, $instance, false);
         $php = (string) $instance['php_version'];
         $plugins = new SitePlugins($pdo);
         $current = $plugins->state($id, 'ssl');

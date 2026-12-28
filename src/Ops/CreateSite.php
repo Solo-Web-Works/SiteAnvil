@@ -14,6 +14,8 @@ use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\Size;
+use SiteAnvil\Site\SitePath;
+use SiteAnvil\Site\SiteUser;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
@@ -21,7 +23,8 @@ use SiteAnvil\Support\Process;
 /**
  * Creates one WordPress site: database, files, wp-config.php, install, vhost and hosts line.
  *
- * Any failure rolls the whole site back, so a half-made site never stays behind.
+ * Any failure rolls the whole site back (best effort), so a half-made site never stays behind.
+ * WP-CLI runs as the per-site Linux user, never as root.
  */
 final class CreateSite implements Operation
 {
@@ -32,10 +35,9 @@ final class CreateSite implements Operation
         $config = Config::load();
         $slug = Rules::slug($payload['slug'] ?? null);
 
-        $webroot = rtrim((string) $config->get('paths.webroot'), '/');
         $suffix = (string) $config->get('sites.domain_suffix');
         $domain = $slug . '.' . $suffix;
-        $path = $webroot . '/' . $slug;
+        $path = SitePath::forCreate($config, $slug);
         $php = Rules::phpVersion($payload['php_version'] ?? $config->get('sites.php_version'));
         $dbName = Rules::dbName($slug);
         $dbPass = bin2hex(random_bytes(16));
@@ -80,9 +82,11 @@ final class CreateSite implements Operation
             $admin = Db::admin($config);
 
             Database::create($admin, $dbName, $dbPass, $log);
+            SiteUser::ensure($config, $slug, $log);
             $this->makeDirectory($log, $path);
+            Wp::chown($config, $log, $path);
 
-            Wp::run($config, $log, $path, ['core', 'download', '--allow-root', '--quiet'], self::WP_TIMEOUT);
+            Wp::run($config, $log, $path, ['core', 'download', '--quiet'], self::WP_TIMEOUT);
             Wp::run($config, $log, $path, [
                 'config', 'create',
                 '--dbname=' . $dbName,
@@ -90,7 +94,6 @@ final class CreateSite implements Operation
                 '--dbpass=' . $dbPass,
                 '--dbhost=localhost:' . (string) $config->get('db.socket'),
                 '--skip-check',
-                '--allow-root',
                 '--quiet',
             ]);
             Wp::run($config, $log, $path, [
@@ -101,10 +104,9 @@ final class CreateSite implements Operation
                 '--admin_password=' . $adminPass,
                 '--admin_email=' . $adminEmail,
                 '--skip-email',
-                '--allow-root',
                 '--quiet',
             ], self::WP_TIMEOUT);
-            Wp::run($config, $log, $path, ['rewrite', 'structure', '/%postname%/', '--hard', '--allow-root', '--quiet']);
+            Wp::run($config, $log, $path, ['rewrite', 'structure', '/%postname%/', '--hard', '--quiet']);
 
             $pluginResult = $this->installPlugins($config, $log, $path, $plugins);
 
@@ -138,7 +140,6 @@ final class CreateSite implements Operation
             'db_user' => $dbName,
             'admin_user' => $adminUser,
             'admin_email' => $adminEmail,
-            'admin_password' => $adminPass,
             'plugins' => $pluginResult['ok'],
             'plugins_failed' => $pluginResult['failed'],
         ];
@@ -166,7 +167,7 @@ final class CreateSite implements Operation
 
         foreach ($plugins as $plugin) {
             try {
-                Wp::run($config, $log, $path, ['plugin', 'install', $plugin, '--activate', '--allow-root', '--quiet'], self::WP_TIMEOUT);
+                Wp::run($config, $log, $path, ['plugin', 'install', $plugin, '--activate', '--quiet'], self::WP_TIMEOUT);
                 $ok[] = $plugin;
             } catch (\Throwable $e) {
                 $log->warn("Plugin {$plugin} did not install: " . $e->getMessage());
@@ -218,6 +219,8 @@ final class CreateSite implements Operation
                 $log->info("Rollback: removed {$path}");
             }
         }
+
+        SiteUser::remove($slug, $log);
 
         try {
             Database::drop(Db::admin($config), $dbName, $log);

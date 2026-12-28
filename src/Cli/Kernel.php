@@ -17,6 +17,8 @@ use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
+use SiteAnvil\Site\Wp;
 use SiteAnvil\StateBackup;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Web\Users;
@@ -397,6 +399,21 @@ final class Kernel
         }
 
         try {
+            $lockDir = rtrim((string) $this->config->get('paths.logs'), '/');
+
+            if (!is_dir($lockDir) && !mkdir($lockDir, 0750, true) && !is_dir($lockDir)) {
+                throw new \RuntimeException('Cannot create the log directory for the worker lock.');
+            }
+
+            $lockHandle = @fopen($lockDir . '/worker.lock', 'c');
+
+            if ($lockHandle === false || !flock($lockHandle, LOCK_EX | LOCK_NB)) {
+                fwrite(STDERR, 'siteanvil: another worker is already running.' . PHP_EOL);
+
+                return 1;
+            }
+
+            @chmod($lockDir . '/worker.lock', 0640);
             $worker = new Worker($this->config, Db::connect($this->config));
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
@@ -608,11 +625,17 @@ final class Kernel
 
             foreach ($sites as $item) {
                 $itemSlug = (string) $item['slug'];
+                $itemPath = SitePath::resolve($this->config, $item, true);
+                $itemPhp = Rules::phpVersion($item['php_version']);
+                $itemDomain = Rules::domain($item['domain']);
+                $item['path'] = $itemPath;
+
+                Wp::chown($this->config, $log, $itemPath);
 
                 $pool = $fpm->install(
                     $itemSlug,
-                    (string) $item['php_version'],
-                    (string) $item['path'],
+                    $itemPhp,
+                    $itemPath,
                     $log,
                     PhpSettings::fromRow($item)
                 );
@@ -620,9 +643,9 @@ final class Kernel
 
                 $apache->install(
                     $itemSlug,
-                    (string) $item['domain'],
-                    (string) $item['path'],
-                    (string) $item['php_version'],
+                    $itemDomain,
+                    $itemPath,
+                    $itemPhp,
                     $log,
                     PluginManager::siteVhost($item, $pdo)
                 );

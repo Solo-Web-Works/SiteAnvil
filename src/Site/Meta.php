@@ -21,9 +21,20 @@ final class Meta
         ];
 
         $json = json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $file = rtrim($path, '/') . '/.siteanvil.json';
 
-        if ($json === false || file_put_contents($path . '/.siteanvil.json', $json . "\n") === false) {
+        if (is_link($file)) {
+            @unlink($file);
+        }
+
+        if (is_dir($file)) {
+            throw new \RuntimeException('Cannot write .siteanvil.json: it is a directory.');
+        }
+
+        if ($json === false || file_put_contents($file, $json . "\n", LOCK_EX) === false) {
             throw new \RuntimeException('Cannot write .siteanvil.json.');
         }
+
+        @chmod($file, 0660);
     }
 }

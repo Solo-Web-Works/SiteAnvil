@@ -10,6 +10,7 @@ use SiteAnvil\Instances;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Support\Logger;
 
 /**
@@ -49,6 +50,7 @@ final class SitePhp implements Operation
             throw new \RuntimeException('Unknown PHP setting: ' . implode(', ', $unknown) . '.');
         }
 
+        $path = SitePath::resolve($config, $instance, false);
         $current = PhpSettings::fromRow($instance);
         $settings = PhpSettings::parse(array_merge($current, $input));
         $id = (int) $instance['id'];
@@ -67,7 +69,7 @@ final class SitePhp implements Operation
             (new Fpm($config))->install(
                 $slug,
                 (string) $instance['php_version'],
-                (string) $instance['path'],
+                $path,
                 $log,
                 $settings
             );
@@ -79,7 +81,7 @@ final class SitePhp implements Operation
                 (new Fpm($config))->install(
                     $slug,
                     (string) $instance['php_version'],
-                    (string) $instance['path'],
+                    $path,
                     $log,
                     $current
                 );

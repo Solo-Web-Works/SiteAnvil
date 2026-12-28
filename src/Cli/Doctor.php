@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiteAnvil\Cli;
 
 use SiteAnvil\Config;
+use SiteAnvil\Site\SiteUser;
 
 /**
  * Health check used before and after install.
@@ -79,8 +80,24 @@ final class Doctor
 
         $wp = (string) $this->config->get('paths.wp_cli');
         if (is_file($wp) && is_executable($wp)) {
-            $result = $this->runSafe([$wp, '--version', '--allow-root']);
-            $rows[] = $this->row('wp-cli', $result->ok() ? self::OK : self::WARN, $result->ok() ? $result->output() : $result->output());
+            $wpCommand = [$wp, '--version'];
+            $wrapError = '';
+
+            if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+                try {
+                    // WP-CLI must not run as root. Check it as the web user.
+                    $wpCommand = array_merge(SiteUser::prefix('www-data'), $wpCommand);
+                } catch (\Throwable $e) {
+                    $wrapError = $e->getMessage();
+                }
+            }
+
+            if ($wrapError !== '') {
+                $rows[] = $this->row('wp-cli', self::WARN, 'cannot drop root for the version check: ' . $wrapError);
+            } else {
+                $result = $this->runSafe($wpCommand);
+                $rows[] = $this->row('wp-cli', $result->ok() ? self::OK : self::WARN, $result->output());
+            }
         } else {
             $rows[] = $this->row('wp-cli', self::FAIL, "not executable: {$wp}");
         }
@@ -141,16 +158,18 @@ final class Doctor
             $missingTools === [] ? 'tar and gzip' : 'missing: ' . implode(', ', $missingTools)
         );
 
+        $helperPresent = is_executable('/usr/sbin/siteanvil-apply');
         $rows[] = $this->row(
             'sudo helper',
-            is_executable('/usr/sbin/siteanvil-apply') ? self::OK : self::FAIL,
-            '/usr/sbin/siteanvil-apply'
+            $helperPresent ? self::FAIL : self::OK,
+            $helperPresent ? 'remove the unused helper: sudo rm -f /usr/sbin/siteanvil-apply' : 'not installed'
         );
 
+        $sudoersPresent = is_file('/etc/sudoers.d/siteanvil');
         $rows[] = $this->row(
             'sudoers rule',
-            is_file('/etc/sudoers.d/siteanvil') ? self::OK : self::FAIL,
-            '/etc/sudoers.d/siteanvil'
+            $sudoersPresent ? self::FAIL : self::OK,
+            $sudoersPresent ? 'remove the unused rule: sudo rm -f /etc/sudoers.d/siteanvil' : 'not installed'
         );
 
         $missing = [];
@@ -174,6 +193,7 @@ final class Doctor
 
         $rows[] = $this->databaseCheck();
         $rows[] = $this->databaseAdminCheck();
+        $rows[] = $this->databaseRootAuthCheck();
         $rows[] = $this->schemaCheck();
 
         foreach (\SiteAnvil\Plugins\PluginManager::doctorChecks($this->config) as $row) {
@@ -206,6 +226,42 @@ final class Doctor
             return $this->row('database admin', self::OK, 'root over the unix socket');
         } catch (\Throwable $e) {
             return $this->row('database admin', self::FAIL, $e->getMessage());
+        }
+    }
+
+    /**
+     * MariaDB root must not accept a password login. Only the unix socket login is safe.
+     * This checks the stored authentication plugin in the failing direction.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    private function databaseRootAuthCheck(): array
+    {
+        try {
+            $pdo = \SiteAnvil\Db::admin($this->config);
+            $rows = $pdo->query(
+                "SELECT user, host, plugin FROM mysql.user WHERE user = 'root' AND host IN ('localhost', '127.0.0.1', '::1')"
+            )->fetchAll();
+
+            if ($rows === []) {
+                return $this->row('database root auth', self::WARN, 'no root rows found in mysql.user');
+            }
+
+            foreach ($rows as $row) {
+                $plugin = (string) ($row['plugin'] ?? '');
+
+                if ($plugin !== 'unix_socket' && $plugin !== 'auth_socket') {
+                    return $this->row(
+                        'database root auth',
+                        self::FAIL,
+                        'root@' . (string) $row['host'] . " uses {$plugin}; set root to unix_socket authentication"
+                    );
+                }
+            }
+
+            return $this->row('database root auth', self::OK, 'root uses socket authentication');
+        } catch (\Throwable $e) {
+            return $this->row('database root auth', self::WARN, 'cannot check mysql.user: ' . $e->getMessage());
         }
     }
 

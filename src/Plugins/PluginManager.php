@@ -107,7 +107,8 @@ final class PluginManager
         $stmt->execute([$id]);
         $value = $stmt->fetchColumn();
 
-        return $value === false ? true : (int) $value === 1;
+        // Fail closed: a folder dropped into plugins/ is off until it is enabled.
+        return $value === false ? false : (int) $value === 1;
     }
 
     public static function setEnabled(string $id, bool $enabled, PDO $pdo): void
@@ -243,6 +244,10 @@ final class PluginManager
     public static function siteDeleted(Config $config, PDO $pdo, array $site, Logger $log): void
     {
         foreach (self::manifests() as $id => $manifest) {
+            if (!self::isEnabled($id, $pdo)) {
+                continue;
+            }
+
             $plugin = self::get($id);
 
             if ($plugin === null) {

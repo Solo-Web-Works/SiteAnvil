@@ -59,6 +59,9 @@ final class Config
             'days' => 825,
             'openssl' => '/usr/bin/openssl',
         ],
+        'app' => [
+            'secret' => '',
+        ],
     ];
 
     /** @var array<string, mixed> */
@@ -122,6 +125,29 @@ final class Config
     public function source(): string
     {
         return $this->source;
+    }
+
+    /**
+     * Shared secret for signed web-to-worker requests.
+     * install/install.sh writes a random value into app.secret. Older configs and
+     * development configs fall back to a value derived from the database password
+     * or the config source, so no feature breaks before the config is updated.
+     */
+    public function secret(): string
+    {
+        $secret = (string) $this->get('app.secret', '');
+
+        if ($secret !== '' && $secret !== '__APP_SECRET__') {
+            return $secret;
+        }
+
+        $dbPass = (string) $this->get('db.pass', '');
+
+        if ($dbPass !== '') {
+            return hash('sha256', 'siteanvil-config|' . $dbPass);
+        }
+
+        return hash('sha256', 'siteanvil-dev|' . $this->source . '|' . self::VERSION);
     }
 
     public static function root(): string

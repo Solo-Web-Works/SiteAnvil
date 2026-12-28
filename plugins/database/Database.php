@@ -18,6 +18,7 @@ final class Database extends BasePlugin
 {
     public const ADMINER_VERSION = '4.8.4';
     public const ADMINER_PATH = '/vendor/adminerevo/adminer-4.8.4.php';
+    public const ADMINER_SHA256 = 'e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149';
 
     public static function adminerFile(): string
     {
@@ -123,11 +124,21 @@ final class Database extends BasePlugin
     {
         $file = self::adminerFile();
         $ok = is_file($file);
+        $hash = $ok ? hash_file('sha256', $file) : false;
+        $hashOk = is_string($hash) && hash_equals(self::ADMINER_SHA256, $hash);
+
+        if (!$ok) {
+            return [[
+                'AdminerEvo',
+                'warn',
+                'not installed; run: sudo bash install/install.sh',
+            ]];
+        }
 
         return [[
             'AdminerEvo',
-            $ok ? 'ok' : 'warn',
-            $ok ? $file : 'not installed; run: sudo bash install/install.sh',
+            $hashOk ? 'ok' : 'fail',
+            $hashOk ? $file : 'checksum mismatch; run: sudo bash install/install.sh',
         ]];
     }
 
@@ -190,7 +201,8 @@ final class Database extends BasePlugin
 
     private function adminerUrl(Config $config, string $slug): string
     {
-        return rtrim((string) $config->get('web.base_url'), '/') . '/adminer/?site=' . rawurlencode($slug);
+        // AdminerEvo auto-login needs the control-plane CSRF token, which the web page supplies.
+        return rtrim((string) $config->get('web.base_url'), '/') . '/databases';
     }
 
     /** @param list<array<string, mixed>> $sites */

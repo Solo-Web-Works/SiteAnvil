@@ -5,8 +5,8 @@ user = {{user}}
 group = {{group}}
 
 listen = {{socket}}
-listen.owner = {{user}}
-listen.group = {{group}}
+listen.owner = {{socket_owner}}
+listen.group = {{socket_group}}
 listen.mode = 0660
 
 pm = dynamic

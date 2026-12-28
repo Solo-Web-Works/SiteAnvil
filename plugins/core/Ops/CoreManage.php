@@ -12,6 +12,7 @@ use SiteAnvil\Ops\Operation;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
@@ -55,11 +56,7 @@ final class CoreManage implements Operation
             );
         }
 
-        $path = (string) $instance['path'];
-
-        if (!is_dir($path)) {
-            throw new \RuntimeException("Site directory {$path} is missing.");
-        }
+        $path = SitePath::resolve($config, $instance);
 
         $id = (int) $instance['id'];
         $plugins = new SitePlugins($pdo);
@@ -106,7 +103,7 @@ final class CoreManage implements Operation
         $log->info("Updating WordPress core on {$slug}" . ($old !== '' ? " (from {$old})" : '') . " after backup #{$backupId}");
 
         try {
-            Wp::run($config, $log, $path, ['core', 'update', '--allow-root'], self::TIMEOUT);
+            Wp::run($config, $log, $path, ['core', 'update', '--skip-plugins', '--skip-themes'], self::TIMEOUT);
             $version = self::version($config, $log, $path);
             $now = date('Y-m-d H:i:s');
 
@@ -121,7 +118,7 @@ final class CoreManage implements Operation
             ]);
 
             try {
-                Wp::run($config, $log, $path, ['core', 'update-db', '--allow-root'], self::TIMEOUT);
+                Wp::run($config, $log, $path, ['core', 'update-db', '--skip-plugins', '--skip-themes'], self::TIMEOUT);
             } catch (\Throwable $e) {
                 $log->warn('Core files are updated, but the database upgrade failed: ' . $e->getMessage());
             }
@@ -162,7 +159,7 @@ final class CoreManage implements Operation
             $config,
             $log,
             $path,
-            ['core', 'check-update', '--format=json', '--allow-root'],
+            ['core', 'check-update', '--format=json', '--skip-plugins', '--skip-themes'],
             180
         ));
 
@@ -195,7 +192,7 @@ final class CoreManage implements Operation
 
     private static function version(Config $config, Logger $log, string $path): string
     {
-        $raw = trim(Wp::output($config, $log, $path, ['core', 'version', '--allow-root'], 120));
+        $raw = trim(Wp::output($config, $log, $path, ['core', 'version', '--skip-plugins', '--skip-themes'], 120));
         $line = trim(explode("\n", $raw)[0] ?? '');
 
         if ($line === '' || preg_match('/^[0-9][0-9A-Za-z.\-]*$/', $line) !== 1) {

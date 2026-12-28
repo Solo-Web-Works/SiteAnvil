@@ -18,7 +18,7 @@ final class StateBackup
     {
         $dir = rtrim((string) $config->get('paths.backups'), '/') . '/state';
 
-        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+        if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
             throw new \RuntimeException("Cannot create state backup directory {$dir}.");
         }
 
@@ -35,8 +35,20 @@ final class StateBackup
             $target = $dir . '/' . $base . '-' . $n . '.sql.gz';
         }
 
-        $tmp = rtrim(sys_get_temp_dir(), '/') . '/siteanvil-state-' . bin2hex(random_bytes(8)) . '.sql';
-        $defaults = $tmp . '.cnf';
+        // Keep the plaintext dump and login file inside a root-only directory in the backup root.
+        $tmpDir = $dir . '/.tmp-' . bin2hex(random_bytes(8));
+
+        $oldUmask = umask(0077);
+        $made = mkdir($tmpDir, 0700);
+        umask($oldUmask);
+
+        if (!$made && !is_dir($tmpDir)) {
+            throw new \RuntimeException('Cannot create the temporary state backup directory.');
+        }
+
+        @chmod($tmpDir, 0700);
+        $tmp = $tmpDir . '/dump.sql';
+        $defaults = $tmpDir . '/client.cnf';
         $dbName = (string) $config->get('db.name');
 
         $login = "[client]\n"
@@ -46,13 +58,18 @@ final class StateBackup
 
         $old = umask(0077);
         $written = file_put_contents($defaults, $login) !== false;
+        $pre = touch($tmp);
         umask($old);
 
-        if (!$written) {
+        if (!$written || !$pre) {
+            @unlink($defaults);
+            @unlink($tmp);
+            @rmdir($tmpDir);
             throw new \RuntimeException('Cannot write the temporary database login file.');
         }
 
         @chmod($defaults, 0600);
+        @chmod($tmp, 0600);
         $log->info("Dumping the state database {$dbName}");
 
         try {
@@ -95,6 +112,7 @@ final class StateBackup
             @unlink($defaults);
             @unlink($tmp);
             @unlink($tmp . '.gz');
+            @rmdir($tmpDir);
         }
 
         $size = (int) filesize($target);

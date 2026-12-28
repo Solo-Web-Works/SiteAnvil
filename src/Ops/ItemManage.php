@@ -9,6 +9,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
@@ -53,11 +54,7 @@ abstract class ItemManage implements Operation
             );
         }
 
-        $path = (string) $instance['path'];
-
-        if (!is_dir($path)) {
-            throw new \RuntimeException("Site directory {$path} is missing.");
-        }
+        $path = SitePath::resolve($config, $instance);
 
         $log->info(ucfirst($kind) . " run #{$runId} on {$slug}: {$action} " . implode(', ', $items));
 
@@ -67,7 +64,7 @@ abstract class ItemManage implements Operation
 
         foreach ($items as $item) {
             try {
-                Wp::run($config, $log, $path, [$kind, $wpAction, $item, '--allow-root', '--quiet'], self::TIMEOUT);
+                Wp::run($config, $log, $path, [$kind, $wpAction, $item, '--quiet'], self::TIMEOUT);
                 $ok[] = $item;
                 $bulk->setOutcome($runId, $slug, $item, 'ok', null);
                 $log->info("{$kind} {$item}: {$action} ok");
@@ -79,7 +76,7 @@ abstract class ItemManage implements Operation
             }
         }
 
-        // WP-CLI runs as root, so give the files back to the web user for the Samba share.
+        // Keep the site files readable for the web server group and closed to other users.
         try {
             Wp::chown($config, $log, $path);
         } catch (\Throwable $e) {

@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# Integration checks for the security fixes. Uses a private MariaDB and fake tools.
+# Run as a normal user: bash tests/security-regression.sh
+set -uo pipefail
+
+T=/tmp/siteanvil-security
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+rm -rf "$T"
+mkdir -p "$T/run" "$T/data" "$T/www" "$T/logs/jobs" "$T/backups" "$T/apache" "$T/stub" "$T/php/8.5/fpm/pool.d"
+chmod +x tests/fixtures/fake-wp
+
+cat > "$T/my.cnf" <<EOF
+[mysqld]
+user=$(id -un)
+datadir=$T/data
+socket=$T/run/s.sock
+skip-networking
+pid-file=$T/run/s.pid
+EOF
+
+mariadb-install-db --defaults-file="$T/my.cnf" --datadir="$T/data" \
+    --auth-root-authentication-method=normal --skip-test-db > "$T/init.log" 2>&1
+
+mariadbd --defaults-file="$T/my.cnf" >> "$T/server.log" 2>&1 &
+DB_PID=$!
+WORKER_PID=""
+cleanup() {
+    [ -n "$WORKER_PID" ] && kill "$WORKER_PID" 2>/dev/null
+    kill "$DB_PID" 2>/dev/null
+    wait 2>/dev/null
+}
+trap cleanup EXIT
+
+for _ in $(seq 1 60); do
+    mariadb --socket="$T/run/s.sock" -uroot -e 'SELECT 1' >/dev/null 2>&1 && break
+    sleep 0.5
+done
+
+mariadb --socket="$T/run/s.sock" -uroot \
+    -e "CREATE DATABASE siteanvil CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+M="mariadb --socket=$T/run/s.sock -uroot -N -e"
+MD="mariadb --socket=$T/run/s.sock -uroot -N siteanvil -e"
+
+cat > "$T/config.php" <<PHP
+<?php
+return [
+    'db' => ['socket' => '$T/run/s.sock', 'name' => 'siteanvil', 'user' => 'root', 'pass' => ''],
+    'paths' => [
+        'webroot' => '$T/www',
+        'logs' => '$T/logs',
+        'backups' => '$T/backups',
+        'apache_sites' => '$T/apache',
+        'apachectl' => '$T/stub/apachectl',
+        'a2ensite' => '$T/stub/a2ensite',
+        'a2dissite' => '$T/stub/a2dissite',
+        'hosts' => '$T/hosts',
+        'wp_cli' => '$ROOT/tests/fixtures/fake-wp',
+    ],
+    'owner' => ['user' => '$(id -un)', 'group' => '$(id -un)'],
+    'web' => ['base_url' => 'http://127.0.0.1:8098'],
+    'fpm' => [
+        'etc' => '$T/php',
+        'run_dir' => '$T/run/php',
+        'bin' => '$T/stub/php-fpm',
+        'systemctl' => '$T/stub/systemctl',
+    ],
+    'ssl' => ['dir' => '$T/ssl', 'openssl' => '/usr/bin/openssl'],
+    'app' => ['secret' => 'integration-test-secret'],
+];
+PHP
+
+for stub in apachectl a2ensite a2dissite systemctl; do
+    printf '#!/bin/sh\nexit 0\n' > "$T/stub/$stub"
+done
+for stub in php-fpm8.5 php-fpm8.3 php-fpm7.4; do
+    printf '#!/bin/sh\nexit 0\n' > "$T/stub/$stub"
+done
+chmod +x "$T/stub/"*
+printf '127.0.0.1 localhost\n' > "$T/hosts"
+
+export SITEANVIL_CONFIG="$T/config.php"
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); echo "ok   $1"; }
+fail() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
+has() { printf '%s' "$3" | grep -qF -- "$2" && pass "$1" || fail "$1"; }
+hasnt() { printf '%s' "$3" | grep -qF -- "$2" && fail "$1" || pass "$1"; }
+eq() { [ "$2" = "$3" ] && pass "$1" || fail "$1 (want '$3', got '$2')"; }
+hasre() { printf '%s' "$3" | grep -qE -- "$2" && pass "$1" || fail "$1"; }
+
+# --- Migration defaults and fail-closed plugin check
+php bin/siteanvil db:migrate > "$T/migrate.out" 2>&1
+eq "db:migrate exit" "0" "$?"
+eq "plugin defaults: core on" "1" "$($MD "SELECT enabled FROM plugins WHERE plugin='core'")"
+eq "plugin defaults: ssl on" "1" "$($MD "SELECT enabled FROM plugins WHERE plugin='ssl'")"
+eq "plugin defaults: database on" "1" "$($MD "SELECT enabled FROM plugins WHERE plugin='database'")"
+$MD "DELETE FROM plugins WHERE plugin='ssl'"
+MISSING="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); echo SiteAnvil\Plugins\PluginManager::isEnabled("ssl", SiteAnvil\Db::connect($c)) ? "1" : "0";' 2>"$T/plugin.err")"
+eq "plugin with no row is off" "0" "$MISSING"
+
+# --- Worker singleton lock
+php bin/siteanvil worker --loop > "$T/worker.out" 2>&1 &
+WORKER_PID=$!
+for _ in $(seq 1 40); do
+    [ -f "$T/logs/worker.lock" ] && break
+    sleep 0.25
+done
+$M "SELECT 1" >/dev/null
+OUT="$(php bin/siteanvil worker --once 2>&1)"; RC=$?
+eq "second worker exits 1" "1" "$RC"
+has "second worker says another worker is running" "already running" "$OUT"
+
+# --- Create a site; check WP-CLI isolation flags, secret redaction and permissions
+OUT="$(php bin/siteanvil site create blog 2>&1)"; RC=$?
+eq "site create exit" "0" "$RC"
+[ -d "$T/www/blog" ] && pass "site directory created" || fail "site directory created"
+CALLS="$T/www/blog/wp-calls.log"
+[ -f "$CALLS" ] && pass "fake WP-CLI logged calls" || fail "fake WP-CLI logged calls"
+hasnt "no --allow-root in any WP-CLI call" "--allow-root" "$(cat "$CALLS" 2>/dev/null)"
+has "WP-CLI ran without allow-root for core download" "core download" "$(cat "$CALLS" 2>/dev/null)"
+php bin/siteanvil core check blog > "$T/core-check.out" 2>&1 || true
+has "WP-CLI core calls skip plugins and themes" "--skip-plugins --skip-themes" "$(cat "$CALLS" 2>/dev/null)"
+
+DBPASS="$(sed -n "s/.*DB_PASSWORD', '\([^']*\)'.*/\1/p" "$T/www/blog/wp-config.php")"
+[ -n "$DBPASS" ] && pass "wp-config has a database password" || fail "wp-config has a database password"
+ALL_LOGS="$(cat "$T/logs/jobs/"*.log "$T/logs/worker.log" "$T/worker.out" 2>/dev/null || true)"
+hasnt "database password is not in job or worker logs" "$DBPASS" "$ALL_LOGS"
+hasnt "admin_password key is not in job logs" 'admin_password":' "$ALL_LOGS"
+printf '%s' "$ALL_LOGS" | grep -qE -- '--admin_password=[^*]' && fail "admin_password value is not in job logs" || pass "admin_password value is not in job logs"
+LAST_JOB="$(ls -1t "$T/logs/jobs/"*.log | head -1)"
+JOB_TEXT="$(cat "$LAST_JOB")"
+hasnt "create job log has no dbpass flag" "--dbpass=$DBPASS" "$JOB_TEXT"
+
+SITE_MODE="$(stat -c %a "$T/www/blog")"
+[ $(( 0$SITE_MODE & 7 )) -eq 0 ] && pass "site directory has no world permissions (mode $SITE_MODE)" || fail "site directory has no world permissions (mode $SITE_MODE)"
+POOL="$T/php/8.5/fpm/pool.d/siteanvil-blog.conf"
+[ -f "$POOL" ] && pass "PHP-FPM pool written" || fail "PHP-FPM pool written"
+has "pool runs as configured site user in non-root mode" "user = $(id -un)" "$(cat "$POOL" 2>/dev/null)"
+VHOST="$T/apache/blog.conf"
+[ -f "$VHOST" ] && pass "vhost written" || fail "vhost written"
+has "vhost denies dotfiles" "Require all denied" "$(cat "$VHOST" 2>/dev/null)"
+
+# --- Stored path mismatch is rejected by operations
+$MD "UPDATE instances SET path='$T/www/../evil' WHERE slug='blog'"
+OUT="$(php bin/siteanvil backup blog 2>&1)"; RC=$?
+eq "backup with tampered path exits 1" "1" "$RC"
+has "tampered path is named as unsafe" "unsafe path" "$OUT"
+hasnt "tampered path does not create a backup file" "evil" "$(ls -1 "$T/backups" 2>/dev/null)"
+$MD "UPDATE instances SET path='$T/www/blog' WHERE slug='blog'"
+
+# --- Template injection through stored PHP version and domain
+VHOST_BEFORE="$(cat "$VHOST")"
+POOL_BEFORE="$(cat "$POOL")"
+$MD "UPDATE instances SET php_version='8.5\nuser=root' WHERE slug='blog'"
+OUT="$(php bin/siteanvil site:vhost blog 2>&1)"; RC=$?
+eq "newline PHP version fails site:vhost" "1" "$RC"
+has "PHP version error is clear" "PHP version" "$OUT"
+eq "pool did not change on bad PHP version" "$POOL_BEFORE" "$(cat "$POOL")"
+hasnt "pool has no injected user" "user=root" "$(cat "$POOL")"
+$MD "UPDATE instances SET php_version='8.5', domain='blog.test\nRequire all granted' WHERE slug='blog'"
+OUT="$(php bin/siteanvil site:vhost blog 2>&1)"; RC=$?
+eq "newline domain fails site:vhost" "1" "$RC"
+has "domain error is clear" "domain" "$OUT"
+eq "vhost did not change on bad domain" "$VHOST_BEFORE" "$(cat "$VHOST")"
+$MD "UPDATE instances SET domain='blog.test' WHERE slug='blog'"
+OUT="$(php bin/siteanvil site:vhost blog 2>&1)"; RC=$?
+eq "valid site:vhost succeeds again" "0" "$RC"
+
+# --- Backup prune refuses a path outside backups/<slug>
+php bin/siteanvil backup blog > "$T/backup.out" 2>&1; RC=$?
+eq "backup website exit" "0" "$RC"
+BK_ID="$($MD "SELECT id FROM backups WHERE instance_id=(SELECT id FROM instances WHERE slug='blog') ORDER BY id DESC LIMIT 1")"
+[ -n "$BK_ID" ] && pass "backup row created" || fail "backup row created"
+printf 'do not delete\n' > "$T/victim.txt"
+$MD "UPDATE backups SET files_path='$T/victim.txt', db_path='$T/victim.txt', created_at=NOW()-INTERVAL 30 DAY WHERE id=$BK_ID"
+OUT="$(php bin/siteanvil backup:prune 2>&1)"; RC=$?
+eq "backup:prune exits 0 with a refused row" "0" "$RC"
+[ -f "$T/victim.txt" ] && pass "prune kept the file outside backups/<slug>" || fail "prune kept the file outside backups/<slug>"
+eq "prune kept the unsafe row" "1" "$($MD "SELECT COUNT(*) FROM backups WHERE id=$BK_ID")"
+
+# --- Restore rejects a symlink in the archive and a traversal member
+mkdir -p "$T/backups/blog"
+python3 - "$T/backups/blog/evil.tar.gz" <<'PY'
+import tarfile, sys
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    ti = tarfile.TarInfo("blog/evil")
+    ti.type = tarfile.SYMTYPE
+    ti.linkname = "/etc/passwd"
+    t.addfile(ti)
+PY
+printf 'dump\n' > "$T/backups/blog/evil.sql.gz"
+$MD "UPDATE backups SET files_path='$T/backups/blog/evil.tar.gz', db_path='$T/backups/blog/evil.sql.gz', created_at=NOW() WHERE id=$BK_ID"
+OUT="$(php bin/siteanvil restore blog "$BK_ID" 2>&1)"; RC=$?
+eq "restore with a symlink fails" "1" "$RC"
+has "restore names the symlink" "symbolic link" "$OUT"
+[ ! -e "$T/www/blog/evil" ] && pass "symlink was not extracted" || fail "symlink was not extracted"
+
+python3 - "$T/backups/blog/traversal.tar.gz" <<'PY'
+import io, tarfile, sys
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    data = b"bad\n"
+    ti = tarfile.TarInfo("blog/../../escaped.txt")
+    ti.size = len(data)
+    t.addfile(ti, io.BytesIO(data))
+PY
+printf 'dump\n' > "$T/backups/blog/traversal.sql.gz"
+$MD "UPDATE backups SET files_path='$T/backups/blog/traversal.tar.gz', db_path='$T/backups/blog/traversal.sql.gz', created_at=NOW() WHERE id=$BK_ID"
+OUT="$(php bin/siteanvil restore blog "$BK_ID" 2>&1)"; RC=$?
+eq "restore with traversal fails" "1" "$RC"
+[ ! -e "$T/www/escaped.txt" ] && [ ! -e "$T/escaped.txt" ] && pass "traversal file was not extracted" || fail "traversal file was not extracted"
+
+# --- Hosts marker boundary on delete
+printf '127.0.0.1 old.test # siteanvil:blog-old\n' >> "$T/hosts"
+OUT="$(php bin/siteanvil site delete blog 2>&1)"; RC=$?
+eq "site delete exit" "0" "$RC"
+HOSTS_NOW="$(cat "$T/hosts")"
+has "delete keeps the blog-old hosts line" "old.test # siteanvil:blog-old" "$HOSTS_NOW"
+hasnt "delete removes the blog hosts line" "blog.test # siteanvil:blog" "$HOSTS_NOW"
+[ ! -e "$T/www/blog" ] && pass "delete removes site directory" || fail "delete removes site directory"
+
+# --- State backup permissions and temp cleanup
+OUT="$(php bin/siteanvil state:backup 2>&1)"; RC=$?
+eq "state:backup exit" "0" "$RC"
+STATE_DIR="$T/backups/state"
+[ -d "$STATE_DIR" ] && pass "state backup directory exists" || fail "state backup directory exists"
+STATE_FILE="$(ls -1 "$STATE_DIR"/*.sql.gz 2>/dev/null | head -1)"
+[ -n "$STATE_FILE" ] && pass "state backup file exists" || fail "state backup file exists"
+eq "state backup file mode 0640" "640" "$(stat -c %a "$STATE_FILE" 2>/dev/null)"
+eq "state backup dir mode 0700" "700" "$(stat -c %a "$STATE_DIR" 2>/dev/null)"
+LEFTOVER="$(find "$STATE_DIR" -maxdepth 1 -name '.tmp-*' -print 2>/dev/null)"
+eq "no temp folder left in state backup dir" "" "$LEFTOVER"
+LEFTOVER_TMP="$(find /tmp -maxdepth 1 -name 'siteanvil-state-*' -user "$(id -un)" -print 2>/dev/null | head -1)"
+eq "no temp folder left in /tmp" "" "$LEFTOVER_TMP"
+
+# --- Adminer hash constant matches the pinned value (if the file exists locally)
+if [ -f vendor/adminerevo/adminer-4.8.4.php ]; then
+    ACTUAL="$(sha256sum vendor/adminerevo/adminer-4.8.4.php | awk '{print $1}')"
+    eq "installed AdminerEvo matches pinned hash" "e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149" "$ACTUAL"
+fi
+
+echo
+echo "passed $PASS, failed $FAIL"
+[ "$FAIL" -eq 0 ]

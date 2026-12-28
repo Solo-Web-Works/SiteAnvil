@@ -15,6 +15,7 @@ use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Support\LogTail;
 
 /**
@@ -26,6 +27,7 @@ final class App
     private const MAX_LOGIN_FAILS = 5;
     private const LOGIN_LOCK_SECONDS = 300;
     private const MAX_POST_BYTES = 65536;
+    private const DUMMY_HASH = '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi';
 
     public function __construct(
         private readonly Config $config,
@@ -40,7 +42,7 @@ final class App
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $path = $this->path();
 
-        if ($method === 'POST' && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > self::MAX_POST_BYTES) {
+        if ($method === 'POST' && $this->postTooLarge()) {
             $this->render('notfound', [
                 'title' => 'Request too large',
                 'errorTitle' => 'Request too large',
@@ -60,6 +62,12 @@ final class App
         }
 
         if ($this->currentUserId() === null) {
+            if (str_ends_with($path, '.json')) {
+                $this->json(['error' => 'unauthorized'], 401);
+
+                return;
+            }
+
             // Save only real pages. A missing file, such as /favicon.ico, must
             // not become the page to open after sign-in.
             if ($this->isPage($path)) {
@@ -203,7 +211,33 @@ final class App
         header('X-Frame-Options: DENY');
         header('X-Content-Type-Options: nosniff');
         header('Referrer-Policy: no-referrer');
-        header("Content-Security-Policy: default-src 'self'; form-action 'self'; frame-ancestors 'none'");
+        header('Cache-Control: no-store');
+        header('Pragma: no-cache');
+        header("Content-Security-Policy: default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    }
+
+    private function postTooLarge(): bool
+    {
+        $rawLength = $_SERVER['CONTENT_LENGTH'] ?? null;
+
+        if (is_string($rawLength) && ctype_digit($rawLength)) {
+            return (int) $rawLength > self::MAX_POST_BYTES;
+        }
+
+        // Chunked or missing Content-Length: read the body with a hard cap.
+        $input = fopen('php://input', 'rb');
+
+        if ($input === false) {
+            return true;
+        }
+
+        try {
+            $read = stream_get_contents($input, self::MAX_POST_BYTES + 1);
+
+            return is_string($read) && strlen($read) > self::MAX_POST_BYTES;
+        } finally {
+            fclose($input);
+        }
     }
 
     private function path(): string
@@ -261,32 +295,27 @@ final class App
             return;
         }
 
-        $lock = $this->loginLock();
+        $username = trim((string) ($_POST['username'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+        $lock = $this->loginLock($username, 'login');
 
         if ($lock !== null) {
             $this->loginForm($lock, 429);
             return;
         }
 
-        $username = trim((string) ($_POST['username'] ?? ''));
-        $password = (string) ($_POST['password'] ?? '');
         $users = new Users($this->pdo);
         $user = $username === '' ? null : $users->find($username);
+        $hash = $user !== null ? (string) $user['password_hash'] : self::DUMMY_HASH;
+        $verified = password_verify($password, $hash);
 
-        if ($user === null || !password_verify($password, (string) $user['password_hash'])) {
-            $fails = (int) $this->session->get('login_fails', 0) + 1;
-
-            if ($fails <= 1) {
-                $this->session->set('login_fails_at', time());
-            }
-
-            $this->session->set('login_fails', $fails);
+        if ($user === null || !$verified) {
+            $this->recordFailure($username, 'login');
             $this->loginForm('Wrong user name or password.', 401);
             return;
         }
 
-        $this->session->forget('login_fails');
-        $this->session->forget('login_fails_at');
+        $this->clearFailures($username, 'login');
         $users->touchLogin((int) $user['id']);
         $this->session->login((int) $user['id'], (string) $user['username']);
         $this->session->flash('Signed in as ' . $user['username'] . '.', 'ok');
@@ -297,10 +326,84 @@ final class App
         $this->redirect(is_string($intended) && str_starts_with($intended, '/') ? $intended : '/');
     }
 
-    private function loginLock(): ?string
+    private function clientIp(): string
     {
-        $fails = (int) $this->session->get('login_fails', 0);
-        $since = (int) $this->session->get('login_fails_at', 0);
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+
+        return substr($ip, 0, 45);
+    }
+
+    private function throttleKey(string $username, string $scope): string
+    {
+        return substr($scope . ':' . strtolower(trim($username)), 0, 128);
+    }
+
+    private function loginLock(string $username, string $scope = 'login'): ?string
+    {
+        $key = $this->throttleKey($username, $scope);
+
+        try {
+            $stmt = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM login_attempts
+                 WHERE username = ? AND ip = ? AND attempted_at >= (NOW() - INTERVAL 300 SECOND)'
+            );
+            $stmt->execute([$key, $this->clientIp()]);
+            $fails = (int) $stmt->fetchColumn();
+
+            if ($fails < self::MAX_LOGIN_FAILS) {
+                return null;
+            }
+
+            return 'Too many tries. Wait about 5 minute(s).';
+        } catch (\Throwable) {
+            return $this->sessionLock($scope);
+        }
+    }
+
+    private function recordFailure(string $username, string $scope): void
+    {
+        $key = $this->throttleKey($username, $scope);
+
+        try {
+            $this->pdo->prepare('INSERT INTO login_attempts (username, ip) VALUES (?, ?)')
+                ->execute([$key, $this->clientIp()]);
+
+            return;
+        } catch (\Throwable) {
+            // Fall back to the session when the migration is not applied yet.
+        }
+
+        $sessionKey = $scope === 'login' ? 'login_fails' : $scope . '_fails';
+        $fails = (int) $this->session->get($sessionKey, 0) + 1;
+
+        if ($fails <= 1) {
+            $this->session->set($sessionKey . '_at', time());
+        }
+
+        $this->session->set($sessionKey, $fails);
+    }
+
+    private function clearFailures(string $username, string $scope): void
+    {
+        $key = $this->throttleKey($username, $scope);
+
+        try {
+            $this->pdo->prepare('DELETE FROM login_attempts WHERE username = ? AND ip = ?')
+                ->execute([$key, $this->clientIp()]);
+        } catch (\Throwable) {
+            // Ignore: the session counter below is also cleared.
+        }
+
+        $sessionKey = $scope === 'login' ? 'login_fails' : $scope . '_fails';
+        $this->session->forget($sessionKey);
+        $this->session->forget($sessionKey . '_at');
+    }
+
+    private function sessionLock(string $scope): ?string
+    {
+        $sessionKey = $scope === 'login' ? 'login_fails' : $scope . '_fails';
+        $fails = (int) $this->session->get($sessionKey, 0);
+        $since = (int) $this->session->get($sessionKey . '_at', 0);
 
         if ($fails < self::MAX_LOGIN_FAILS || $since === 0) {
             return null;
@@ -309,8 +412,8 @@ final class App
         $elapsed = time() - $since;
 
         if ($elapsed >= self::LOGIN_LOCK_SECONDS) {
-            $this->session->forget('login_fails');
-            $this->session->forget('login_fails_at');
+            $this->session->forget($sessionKey);
+            $this->session->forget($sessionKey . '_at');
 
             return null;
         }
@@ -390,9 +493,16 @@ final class App
         $new = (string) ($_POST['new_password'] ?? '');
         $confirm = (string) ($_POST['confirm_password'] ?? '');
         $errors = [];
+        $lock = $this->loginLock((string) $user['username'], 'account');
+
+        if ($lock !== null) {
+            $this->renderAccount([$lock], 429);
+            return;
+        }
 
         if (!password_verify($current, (string) $user['password_hash'])) {
             $errors[] = 'The current password is wrong.';
+            $this->recordFailure((string) $user['username'], 'account');
         }
 
         try {
@@ -414,8 +524,26 @@ final class App
             return;
         }
 
-        (new Users($this->pdo))->setPassword((int) $user['id'], $new);
-        $this->session->flash('Password changed. Use it the next time you sign in.', 'ok');
+        $this->clearFailures((string) $user['username'], 'account');
+        $hash = password_hash($new, PASSWORD_DEFAULT);
+        $expires = time() + 300;
+        $message = (int) $user['id'] . '|' . (string) $user['username'] . '|' . $hash . '|' . $expires;
+        $signature = hash_hmac('sha256', $message, $this->config->secret());
+
+        try {
+            (new JobQueue($this->pdo))->enqueue('set_password', [
+                'user_id' => (int) $user['id'],
+                'username' => (string) $user['username'],
+                'password_hash' => $hash,
+                'expires_at' => $expires,
+                'signature' => $signature,
+            ]);
+        } catch (\Throwable $e) {
+            $this->renderAccount(['The password change could not be queued. Try again.'], 500);
+            return;
+        }
+
+        $this->session->flash('Password change is queued. Use the new password after the worker runs.', 'ok');
         $this->redirect('/account');
     }
 
@@ -595,15 +723,15 @@ final class App
             return;
         }
 
-        $logBase = rtrim((string) $site['path'], '/') . '/logs';
+        $logBase = SitePath::logDir($this->config, $site);
 
         $this->render('site_show', [
             'title' => (string) $site['slug'],
             'site' => $site,
             'backups' => (new Backups($this->pdo))->forInstance((int) $site['id'], 30),
             'jobs' => (new JobQueue($this->pdo))->forInstance((int) $site['id'], 10),
-            'errorLog' => LogTail::read($logBase . '/error.log', $logBase, 80),
-            'accessLog' => LogTail::read($logBase . '/access.log', $logBase, 80),
+            'errorLog' => $logBase === '' ? '' : LogTail::read($logBase . '/error.log', $logBase, 80),
+            'accessLog' => $logBase === '' ? '' : LogTail::read($logBase . '/access.log', $logBase, 80),
             'phpSettings' => PhpSettings::fromRow($site),
             'pluginPanels' => PluginManager::sitePanels($site, $this->pdo),
         ]);

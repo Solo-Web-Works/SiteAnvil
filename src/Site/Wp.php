@@ -7,10 +7,11 @@ namespace SiteAnvil\Site;
 use SiteAnvil\Config;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
+use SiteAnvil\Support\Redact;
 
 /**
- * Runs wp-cli in a site directory and gives the site files to the web user.
- * Secrets are masked in the log. Shared by every site operation so they cannot drift.
+ * Runs wp-cli in a site directory as the unprivileged per-site user, and gives the
+ * site files to that user (group: the web server group). Secrets are redacted from logs.
  */
 final class Wp
 {
@@ -29,16 +30,36 @@ final class Wp
     {
         $wp = (string) $config->get('paths.wp_cli');
         $command = array_merge([$wp], $args);
+        $env = [];
+        $slug = basename(rtrim($path, '/'));
 
-        $log->info('$ wp ' . self::display($args));
+        try {
+            $slug = Rules::slug($slug);
+        } catch (\Throwable) {
+            throw new \RuntimeException('WP-CLI path is not a valid site directory.');
+        }
 
-        $result = Process::run($command, $path, [], $timeout);
+        if (SiteUser::enabled()) {
+            $user = SiteUser::ensure($config, $slug, $log);
+            $command = array_merge(SiteUser::prefix($user), $command);
+            $env = [
+                'PATH' => (string) (getenv('PATH') ?: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'),
+                'HOME' => $path,
+                'TMPDIR' => sys_get_temp_dir(),
+                'LANG' => 'C.UTF-8',
+                'LC_ALL' => 'C.UTF-8',
+            ];
+        }
+
+        $log->info('$ wp ' . Redact::command($args));
+
+        $result = Process::run($command, $path, $env, $timeout);
 
         if (!$result->ok()) {
             $label = implode(' ', array_slice($args, 0, 2));
 
             throw new \RuntimeException(
-                'wp ' . $label . ' failed (exit ' . $result->exitCode . '): ' . $result->output()
+                'wp ' . $label . ' failed (exit ' . $result->exitCode . '): ' . Redact::text($result->output())
             );
         }
 
@@ -47,13 +68,29 @@ final class Wp
 
     public static function chown(Config $config, Logger $log, string $path): void
     {
-        $user = (string) $config->get('owner.user');
+        $slug = basename(rtrim($path, '/'));
+
+        try {
+            $slug = Rules::slug($slug);
+        } catch (\Throwable) {
+            throw new \RuntimeException('Cannot set the owner of a path that is not a site directory.');
+        }
+
+        $user = SiteUser::enabled()
+            ? SiteUser::ensure($config, $slug, $log)
+            : (string) $config->get('owner.user');
         $group = (string) $config->get('owner.group');
 
         $result = Process::run(['chown', '-R', $user . ':' . $group, $path], null, [], 300);
 
         if (!$result->ok()) {
-            throw new \RuntimeException('chown failed: ' . $result->output());
+            throw new \RuntimeException('chown failed: ' . Redact::text($result->output()));
+        }
+
+        $mode = Process::run(['chmod', '-R', 'g+rwX,o-rwx', $path], null, [], 300);
+
+        if (!$mode->ok()) {
+            throw new \RuntimeException('chmod failed: ' . Redact::text($mode->output()));
         }
 
         $log->info("Gave {$path} to {$user}:{$group}");
@@ -62,31 +99,6 @@ final class Wp
     /** @param list<string> $args */
     private static function display(array $args): string
     {
-        $out = [];
-        $isPasswordSet = ($args[0] ?? '') === 'config'
-            && ($args[1] ?? '') === 'set'
-            && strtoupper((string) ($args[2] ?? '')) === 'DB_PASSWORD';
-
-        foreach ($args as $i => $arg) {
-            if ($isPasswordSet && $i === 3) {
-                $out[] = '***';
-                continue;
-            }
-
-            $out[] = self::mask($arg);
-        }
-
-        return implode(' ', $out);
-    }
-
-    private static function mask(string $arg): string
-    {
-        foreach (['--dbpass=', '--admin_password='] as $prefix) {
-            if (str_starts_with($arg, $prefix)) {
-                return $prefix . '***';
-            }
-        }
-
-        return $arg;
+        return Redact::command($args);
     }
 }

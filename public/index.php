@@ -14,20 +14,29 @@ use SiteAnvil\Web\Session;
 
 require dirname(__DIR__) . '/src/autoload.php';
 
-// PHP built-in server (local test only): let it serve real files such as the CSS.
+// PHP built-in server (local test only): serve only known static assets under public/assets/.
 if (PHP_SAPI === 'cli-server') {
     $requested = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
-    $requested = is_string($requested) ? $requested : '/';
-    $file = __DIR__ . $requested;
-
-    if (is_file($file) && basename($file) !== 'index.php') {
-        return false;
-    }
+    $requested = is_string($requested) ? rawurldecode($requested) : '/';
 
     // Apache serves /adminer/ from its folder index. Do the same on the built-in server.
     if (($requested === '/adminer' || str_starts_with($requested, '/adminer/')) && is_file(__DIR__ . '/adminer/index.php')) {
         require __DIR__ . '/adminer/index.php';
         exit;
+    }
+
+    $assets = realpath(__DIR__ . '/assets');
+    $file = ($requested === '/favicon.ico') ? __DIR__ . '/favicon.ico' : realpath(__DIR__ . $requested);
+
+    if ($assets !== false && is_string($file) && $file !== false
+        && str_starts_with($file, $assets . DIRECTORY_SEPARATOR)
+        && is_file($file)
+        && preg_match('/\.(css|js|png|jpe?g|gif|svg|ico|webp|woff2?)$/i', $file) === 1) {
+        return false;
+    }
+
+    if ($requested === '/favicon.ico' && is_file(__DIR__ . '/favicon.ico')) {
+        return false;
     }
 }
 

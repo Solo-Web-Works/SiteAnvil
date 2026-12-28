@@ -19,6 +19,15 @@ final class Db
             return self::$state;
         }
 
+        // The root worker and root CLI use the privileged socket login. The web app
+        // runs as www-data and uses the limited db.user login from the config file.
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0
+            && (string) $config->get('db.user') !== 'root') {
+            self::$state = self::admin($config);
+
+            return self::$state;
+        }
+
         $socket = (string) $config->get('db.socket');
         $name = (string) $config->get('db.name');
 
@@ -44,12 +53,13 @@ final class Db
 
     /**
      * Connection as the database root user over the unix socket.
-     * MariaDB and MySQL trust the socket owner, so this works only in a root process (the worker).
+     * MariaDB and MySQL must use unix_socket authentication for root; doctor checks this.
      */
     public static function admin(Config $config): PDO
     {
         $socket = (string) $config->get('db.socket');
-        $dsn = "mysql:unix_socket={$socket};charset=utf8mb4";
+        $name = (string) $config->get('db.name');
+        $dsn = "mysql:unix_socket={$socket}" . ($name !== '' ? ";dbname={$name}" : '') . ';charset=utf8mb4';
 
         try {
             return new PDO($dsn, 'root', '', self::options());

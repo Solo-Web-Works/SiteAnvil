@@ -12,6 +12,8 @@ final class Session
     public static function start(): self
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
+            ini_set('session.use_strict_mode', '1');
+            ini_set('session.use_only_cookies', '1');
             session_name('siteanvil_session');
             session_set_cookie_params([
                 'lifetime' => 0,
@@ -64,6 +66,8 @@ final class Session
         session_regenerate_id(true);
         $_SESSION['user_id'] = $id;
         $_SESSION['username'] = $name;
+        // Rotate the CSRF token on every new sign-in.
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
     }
 
     public function logout(): void

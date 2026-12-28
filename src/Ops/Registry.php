@@ -7,7 +7,7 @@ namespace SiteAnvil\Ops;
 use SiteAnvil\Plugins\PluginManager;
 
 /**
- * The allowlist. Only these operations can be queued and only these can run through siteanvil-apply.
+ * The allowlist. Only these operations can be queued for the root worker.
  * Plugins add their own operations to this list.
  */
 final class Registry
@@ -25,6 +25,7 @@ final class Registry
         'site_state' => SiteState::class,
         'site_php' => SitePhp::class,
         'measure_site' => MeasureSite::class,
+        'set_password' => SetPassword::class,
     ];
 
     /** @return array<string, class-string<Operation>> */

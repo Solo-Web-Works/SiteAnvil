@@ -2,6 +2,7 @@
 # Install or update SiteAnvil on this server. Run with sudo. It is safe to run again.
 
 set -euo pipefail
+umask 077
 
 APP_DIR=/srv/siteanvil
 CONF_DIR=/etc/siteanvil
@@ -97,9 +98,16 @@ if [[ "$HAS_OLD" -eq 1 ]]; then
 fi
 
 say "Directories"
-install -d -m 0755 "$APP_DIR" "$CONF_DIR"
+install -d -m 0750 "$APP_DIR" "$CONF_DIR"
 install -d -m 0700 "$CONF_DIR/ssl"
-install -d -m 0755 "$LOG_DIR" "$LOG_DIR/jobs" "$BACKUP_DIR" "$BACKUP_DIR/state"
+install -d -m 0750 "$LOG_DIR" "$LOG_DIR/jobs"
+install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/state"
+install -d -m 0750 -o root -g www-data /var/lib/siteanvil
+install -d -m 0770 -o root -g www-data /var/lib/siteanvil/sessions
+chown root:www-data "$LOG_DIR" "$LOG_DIR/jobs"
+chown root:root "$BACKUP_DIR" "$BACKUP_DIR/state"
+chmod 0750 "$LOG_DIR" "$LOG_DIR/jobs"
+chmod 0700 "$BACKUP_DIR" "$BACKUP_DIR/state"
 
 if [[ "$HAS_OLD" -eq 1 ]]; then
     if [[ "$NEW_LOGS" -eq 1 && -d "$OLD_LOG_DIR" ]]; then
@@ -111,16 +119,26 @@ if [[ "$HAS_OLD" -eq 1 ]]; then
 fi
 
 say "Code copy"
+# Remove stale files that must never be served or executed.
+rm -rf "$APP_DIR/.tmp" "$APP_DIR/notes" "$APP_DIR/tests"
+rm -f "$APP_DIR/config/config.php" "$APP_DIR/wp-calls.log"
 if command -v rsync >/dev/null 2>&1; then
-    rsync -a --delete --exclude '.git' --exclude 'config/config.php' "$SOURCE_DIR/" "$APP_DIR/"
+    # Do not use --delete-excluded: the downloaded vendor/adminerevo file must stay.
+    rsync -a --delete \
+        --exclude '.git' --exclude '.tmp' --exclude 'notes' --exclude 'tests' \
+        --exclude '*.log' --exclude 'vendor' --exclude 'config/config.php' \
+        "$SOURCE_DIR/" "$APP_DIR/"
 else
-    cp -a "$SOURCE_DIR/." "$APP_DIR/"
-    rm -f "$APP_DIR/config/config.php"
+    for item in bin src views public plugins sql etc systemd install README.md CHANGELOG.md; do
+        rm -rf "$APP_DIR/$item"
+        cp -a "$SOURCE_DIR/$item" "$APP_DIR/$item"
+    done
+    install -m 0640 "$SOURCE_DIR/config/config.example.php" "$APP_DIR/config/config.example.php"
 fi
-chown -R root:root "$APP_DIR"
-find "$APP_DIR" -type d -exec chmod 0755 {} +
-find "$APP_DIR" -type f -exec chmod 0644 {} +
-chmod 0755 "$APP_DIR/bin/siteanvil" "$APP_DIR/bin/siteanvil-apply"
+chown -R root:www-data "$APP_DIR"
+find "$APP_DIR" -type d -exec chmod 0750 {} +
+find "$APP_DIR" -type f -exec chmod 0640 {} +
+chmod 0750 "$APP_DIR/bin/siteanvil"
 
 say "AdminerEvo"
 # Database editor for the database plugin. One PHP file, downloaded from the AdminerEvo release.
@@ -128,15 +146,20 @@ ADMINER_DIR="$APP_DIR/vendor/adminerevo"
 ADMINER_FILE="$ADMINER_DIR/adminer-4.8.4.php"
 ADMINER_URL="https://github.com/adminerevo/adminerevo/releases/download/v4.8.4/adminer-4.8.4.php"
 ADMINER_SHA256="e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149"
-if [[ -f "$ADMINER_FILE" ]]; then
-    echo "AdminerEvo is in place: $ADMINER_FILE"
-else
-    install -d -m 0755 "$ADMINER_DIR"
+
+# A file that is already there must also match the pinned hash.
+if [[ -f "$ADMINER_FILE" ]] && ! echo "$ADMINER_SHA256  $ADMINER_FILE" | sha256sum -c - >/dev/null 2>&1; then
+    rm -f "$ADMINER_FILE"
+    echo "Removed an AdminerEvo file that failed the checksum check." >&2
+fi
+
+if [[ ! -f "$ADMINER_FILE" ]]; then
+    install -d -m 0750 "$ADMINER_DIR"
     rm -f "$ADMINER_FILE.tmp"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --max-time 60 "$ADMINER_URL" -o "$ADMINER_FILE.tmp" || true
+        curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 "$ADMINER_URL" -o "$ADMINER_FILE.tmp" || true
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -T 60 -O "$ADMINER_FILE.tmp" "$ADMINER_URL" || true
+        wget -q --https-only -T 60 -O "$ADMINER_FILE.tmp" "$ADMINER_URL" || true
     else
         echo "curl or wget is needed to download AdminerEvo." >&2
     fi
@@ -152,9 +175,12 @@ else
         echo "Could not download AdminerEvo. The database page will show a warning. Get it from $ADMINER_URL" >&2
     fi
 fi
-chown root:root "$ADMINER_DIR" "$ADMINER_FILE" 2>/dev/null || true
-chmod 0755 "$ADMINER_DIR" 2>/dev/null || true
-chmod 0644 "$ADMINER_FILE" 2>/dev/null || true
+
+if [[ -f "$ADMINER_FILE" ]]; then
+    chown root:www-data "$ADMINER_DIR" "$ADMINER_FILE" 2>/dev/null || true
+    chmod 0750 "$ADMINER_DIR" 2>/dev/null || true
+    chmod 0640 "$ADMINER_FILE" 2>/dev/null || true
+fi
 
 if [[ ! -f "$CONF_DIR/db.pass" ]]; then
     say "Database password"
@@ -167,6 +193,14 @@ if [[ ! -f "$CONF_DIR/db.pass" ]]; then
 fi
 
 DB_PASS="$(cat "$CONF_DIR/db.pass")"
+
+# The password goes into SQL and into the config template. Allow only safe characters.
+if [[ ! "$DB_PASS" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+    echo "The state database password in $CONF_DIR/db.pass has unsupported characters. Use letters, digits, dot, dash or underscore." >&2
+    exit 1
+fi
+
+APP_SECRET="$(openssl rand -hex 32)"
 
 if [[ ! -f "$CONF_DIR/config.php" ]]; then
     say "Config file"
@@ -181,7 +215,7 @@ if [[ ! -f "$CONF_DIR/config.php" ]]; then
             -e "s|'user' => 'wpdev'|'user' => 'siteanvil'|g" \
             "$OLD_CONF_DIR/config.php" > "$CONF_DIR/config.php"
     else
-        sed "s|__DB_PASS__|${DB_PASS}|" "$APP_DIR/config/config.example.php" > "$CONF_DIR/config.php"
+        sed -e "s|__DB_PASS__|${DB_PASS}|" -e "s|__APP_SECRET__|${APP_SECRET}|" "$APP_DIR/config/config.example.php" > "$CONF_DIR/config.php"
     fi
     chmod 0640 "$CONF_DIR/config.php"
 fi
@@ -196,8 +230,6 @@ mysql <<SQL
 CREATE DATABASE IF NOT EXISTS siteanvil CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'siteanvil'@'localhost' IDENTIFIED BY '${DB_PASS}';
 ALTER USER 'siteanvil'@'localhost' IDENTIFIED BY '${DB_PASS}';
-GRANT ALL PRIVILEGES ON siteanvil.* TO 'siteanvil'@'localhost';
-FLUSH PRIVILEGES;
 SQL
 
 if [[ "$NEW_STATE_DB" -eq 1 && "$OLD_STATE_DB" -eq 1 ]]; then
@@ -212,6 +244,22 @@ fi
 
 say "Schema"
 SITEANVIL_CONFIG="$CONF_DIR/config.php" php "$APP_DIR/bin/siteanvil" db:migrate
+
+say "State database permissions"
+# The web login may read state, insert jobs and bulk rows, toggle plugins, update
+# the last-login time and rate-limit rows. It cannot change users, site paths,
+# backups, job rows or the schema. The root worker uses the root socket login.
+mysql <<SQL
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'siteanvil'@'localhost';
+GRANT SELECT ON siteanvil.* TO 'siteanvil'@'localhost';
+GRANT INSERT ON siteanvil.jobs TO 'siteanvil'@'localhost';
+GRANT INSERT, UPDATE ON siteanvil.plugins TO 'siteanvil'@'localhost';
+GRANT INSERT ON siteanvil.bulk_runs TO 'siteanvil'@'localhost';
+GRANT INSERT ON siteanvil.bulk_results TO 'siteanvil'@'localhost';
+GRANT UPDATE (last_login_at) ON siteanvil.users TO 'siteanvil'@'localhost';
+GRANT SELECT, INSERT, DELETE ON siteanvil.login_attempts TO 'siteanvil'@'localhost';
+FLUSH PRIVILEGES;
+SQL
 
 if [[ "$HAS_OLD" -eq 1 ]]; then
     # Rows that name old absolute paths must point at the copied files.
@@ -236,13 +284,8 @@ else
 fi
 
 say "Helper and sudoers"
-cat > /usr/sbin/siteanvil-apply <<'WRAPPER'
-#!/bin/sh
-exec /usr/bin/php /srv/siteanvil/bin/siteanvil-apply "$@"
-WRAPPER
-chmod 0755 /usr/sbin/siteanvil-apply
-install -m 0440 "$APP_DIR/etc/sudoers.d/siteanvil" /etc/sudoers.d/siteanvil
-visudo -cf /etc/sudoers.d/siteanvil >/dev/null
+# The privileged helper is not used; remove any copy from an older install.
+rm -f /usr/sbin/siteanvil-apply /etc/sudoers.d/siteanvil
 
 say "Worker service"
 install -m 0644 "$APP_DIR/systemd/siteanvil-worker.service" /etc/systemd/system/siteanvil-worker.service

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiteAnvil;
 
 use PDO;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Support\Logger;
 
 /**
@@ -91,7 +92,14 @@ final class Backups
                 continue;
             }
 
-            $this->removeRow($row, $removed, $log);
+            $slug = $this->slugForInstance((int) $row['instance_id']);
+
+            if ($slug === null) {
+                $log->warn('Backup #' . $row['id'] . ' has no site; row kept for inspection.');
+                continue;
+            }
+
+            $this->removeRow($config, $slug, $row, $removed, $log);
         }
 
         return $removed;
@@ -102,16 +110,40 @@ final class Backups
         $this->pdo->prepare('DELETE FROM backups WHERE id = ?')->execute([$id]);
     }
 
+    private function slugForInstance(int $instanceId): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT slug FROM instances WHERE id = ?');
+        $stmt->execute([$instanceId]);
+        $slug = $stmt->fetchColumn();
+
+        return is_string($slug) && $slug !== '' ? $slug : null;
+    }
+
     /**
+     * Remove one expired backup row, but only inside the validated per-site backup folder.
+     *
      * @param array<string, mixed> $row
      * @param list<string> $removed
      */
-    private function removeRow(array $row, array &$removed, Logger $log): void
+    private function removeRow(Config $config, string $slug, array $row, array &$removed, Logger $log): void
     {
+        $root = rtrim((string) $config->get('paths.backups'), '/');
+        $expectedDir = $root . '/' . $slug;
+
         foreach (['files_path', 'db_path'] as $key) {
             $file = (string) ($row[$key] ?? '');
 
-            if ($file !== '' && is_file($file) && !@unlink($file)) {
+            if ($file === '') {
+                continue;
+            }
+
+            if (!SitePath::isFileInside($file, $expectedDir, false)) {
+                $log->warn("Refusing to remove backup path outside {$expectedDir}: {$file}. The row is kept.");
+
+                return;
+            }
+
+            if (is_file($file) && !@unlink($file)) {
                 $log->warn("Cannot remove {$file}. The backup row is kept.");
 
                 return;
@@ -119,7 +151,8 @@ final class Backups
         }
 
         $dir = (string) ($row['path'] ?? '');
-        if ($dir !== '' && is_dir($dir) && !(new \FilesystemIterator($dir))->valid()) {
+
+        if ($dir === $expectedDir && is_dir($dir) && !is_link($dir) && !(new \FilesystemIterator($dir))->valid()) {
             @rmdir($dir);
         }
 

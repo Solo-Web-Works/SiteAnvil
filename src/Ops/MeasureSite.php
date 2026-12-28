@@ -8,6 +8,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Support\Logger;
 
@@ -43,7 +44,15 @@ final class MeasureSite implements Operation
 
         foreach ($sites as $site) {
             $slug = (string) $site['slug'];
-            $path = (string) $site['path'];
+
+            try {
+                $path = SitePath::resolve($config, $site, false);
+            } catch (\Throwable $e) {
+                $log->warn("Site directory for {$slug} is unsafe; size set to 0");
+                $instances->setSize((int) $site['id'], 0);
+                $sizes[$slug] = 0;
+                continue;
+            }
 
             if (!is_dir($path)) {
                 $log->warn("Site directory {$path} is missing; size set to 0");
@@ -52,6 +61,7 @@ final class MeasureSite implements Operation
                 continue;
             }
 
+            $site['path'] = $path;
             $sizes[$slug] = Size::refresh($instances, $site, $log);
         }
 

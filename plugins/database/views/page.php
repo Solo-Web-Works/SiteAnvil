@@ -38,7 +38,11 @@
         <td><?= e($row['available'] ? fmt_bytes((int) $row['size_bytes']) : '—') ?></td>
         <td>
             <?php if ($adminerReady): ?>
-            <a class="btn btn-small" href="/adminer/?site=<?= e(rawurlencode($row['slug'])) ?>" target="_blank" rel="noreferrer">Open in AdminerEvo</a>
+            <form method="post" action="/adminer/" target="_blank" rel="noreferrer" class="inline">
+                <input type="hidden" name="_token" value="<?= e($csrf ?? '') ?>">
+                <input type="hidden" name="site" value="<?= e($row['slug']) ?>">
+                <button class="btn btn-small" type="submit">Open in AdminerEvo</button>
+            </form>
             <?php else: ?>
             <span class="badge badge-unknown">AdminerEvo missing</span>
             <?php endif; ?>

@@ -15,7 +15,7 @@ final class Logger
     public function __construct(private readonly string $path, private readonly bool $echo = true)
     {
         $dir = dirname($path);
-        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             throw new \RuntimeException("Cannot create log directory {$dir}.");
         }
 
@@ -24,6 +24,7 @@ final class Logger
             throw new \RuntimeException("Cannot open log file {$path}.");
         }
 
+        @chmod($path, 0640);
         $this->handle = $handle;
     }
 

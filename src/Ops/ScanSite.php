@@ -10,6 +10,7 @@ use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\Repo;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
@@ -41,11 +42,7 @@ final class ScanSite implements Operation
             );
         }
 
-        $path = (string) $instance['path'];
-
-        if (!is_dir($path)) {
-            throw new \RuntimeException("Site directory {$path} is missing.");
-        }
+        $path = SitePath::resolve($config, $instance);
 
         $log->info("Version scan on {$slug}");
 
@@ -57,7 +54,7 @@ final class ScanSite implements Operation
                 $config,
                 $log,
                 $path,
-                [$kind, 'list', '--fields=name,title,status,version', '--format=json', '--skip-update-check', '--allow-root'],
+                [$kind, 'list', '--fields=name,title,status,version', '--format=json', '--skip-update-check', '--skip-plugins', '--skip-themes'],
                 self::TIMEOUT
             );
 

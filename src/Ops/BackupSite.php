@@ -9,6 +9,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
@@ -27,6 +28,7 @@ final class BackupSite implements Operation
         $config = Config::load();
         $slug = Rules::slug($payload['slug'] ?? null);
         $label = trim((string) ($payload['label'] ?? ''));
+        $label = trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $label));
 
         if (strlen($label) > 64) {
             $label = substr($label, 0, 64);
@@ -39,14 +41,19 @@ final class BackupSite implements Operation
             throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
         }
 
-        $webroot = rtrim((string) $config->get('paths.webroot'), '/');
-        $path = (string) $instance['path'];
+        $path = SitePath::resolve($config, $instance);
+        $backupRoot = rtrim((string) $config->get('paths.backups'), '/');
 
-        if (!is_dir($path)) {
-            throw new \RuntimeException("Site directory {$path} is missing.");
+        if ($backupRoot === '' || !str_starts_with($backupRoot, '/')) {
+            throw new \RuntimeException('Configured backup directory is invalid.');
         }
 
-        $dir = rtrim((string) $config->get('paths.backups'), '/') . '/' . $slug;
+        $dir = $backupRoot . '/' . $slug;
+
+        if (is_link($dir)) {
+            throw new \RuntimeException("Refusing to use symbolic link {$dir}.");
+        }
+
         $this->makeDir($dir);
 
         $base = $slug . '-' . date('Ymd-His');
@@ -61,7 +68,7 @@ final class BackupSite implements Operation
         $log->info("Backing up {$slug} into {$dir}");
 
         $this->dumpDatabase($config, $log, $path, $dir . '/.' . $base . '.sql', $dump);
-        $this->packFiles($log, $webroot, $slug, $files);
+        $this->packFiles($log, $path, $files);
 
         @chmod($files, 0640);
         @chmod($dump, 0640);
@@ -92,7 +99,7 @@ final class BackupSite implements Operation
             @unlink($tmp);
         }
 
-        Wp::run($config, $log, $path, ['db', 'export', $tmp, '--allow-root', '--quiet'], self::DB_TIMEOUT);
+        Wp::run($config, $log, $path, ['db', 'export', $tmp, '--quiet'], self::DB_TIMEOUT);
 
         if (!is_file($tmp) || filesize($tmp) === 0) {
             throw new \RuntimeException('The database export wrote no file.');
@@ -112,9 +119,9 @@ final class BackupSite implements Operation
         $log->info('Wrote database dump ' . basename($target));
     }
 
-    private function packFiles(Logger $log, string $webroot, string $slug, string $target): void
+    private function packFiles(Logger $log, string $path, string $target): void
     {
-        $result = Process::run(['tar', '-czf', $target, '-C', $webroot, $slug], null, [], self::FILE_TIMEOUT);
+        $result = Process::run(['tar', '-czf', $target, '-C', dirname($path), basename($path)], null, [], self::FILE_TIMEOUT);
 
         if (!$result->ok() || !is_file($target) || filesize($target) === 0) {
             throw new \RuntimeException('tar failed: ' . $result->output());

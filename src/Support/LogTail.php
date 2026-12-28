@@ -11,7 +11,7 @@ final class LogTail
 {
     public static function read(?string $path, string $baseDir, int $lines = 200): string
     {
-        if ($path === null || $path === '') {
+        if ($path === null || $path === '' || is_link($path) || is_link($baseDir)) {
             return '';
         }
 

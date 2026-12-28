@@ -6,9 +6,12 @@ namespace SiteAnvil\Support;
 
 /**
  * Runs a command with an argument array. No shell is used, so shell injection is not possible.
+ * Output is capped, the whole process group is stopped on timeout, and command errors are redacted.
  */
 final class Process
 {
+    private const MAX_OUTPUT_BYTES = 1048576;
+
     /**
      * @param list<string> $command
      * @param array<string, string> $env
@@ -24,11 +27,12 @@ final class Process
 
         $pipes = [];
         $start = microtime(true);
+        $command = self::withProcessGroup($command);
 
         $process = proc_open($command, $descriptors, $pipes, $cwd, $env === [] ? null : $env);
 
         if (!is_resource($process)) {
-            throw new \RuntimeException('Cannot start command: ' . implode(' ', $command));
+            throw new \RuntimeException('Cannot start command: ' . Redact::command($command));
         }
 
         fclose($pipes[0]);
@@ -43,13 +47,16 @@ final class Process
         $stdout = '';
         $stderr = '';
         $exitCode = -1;
+        $truncated = false;
 
         while (true) {
             if ($hasStdout) {
-                $stdout .= (string) stream_get_contents($pipes[1]);
+                $chunk = stream_get_contents($pipes[1]);
+                $truncated = self::append($stdout, is_string($chunk) ? $chunk : '') || $truncated;
             }
 
-            $stderr .= (string) stream_get_contents($pipes[2]);
+            $chunk = stream_get_contents($pipes[2]);
+            $truncated = self::append($stderr, is_string($chunk) ? $chunk : '') || $truncated;
 
             $status = proc_get_status($process);
 
@@ -59,7 +66,7 @@ final class Process
             }
 
             if ($timeout > 0 && (microtime(true) - $start) > $timeout) {
-                proc_terminate($process, 9);
+                self::killTree($process, (int) ($status['pid'] ?? 0));
 
                 if ($hasStdout) {
                     fclose($pipes[1]);
@@ -69,7 +76,7 @@ final class Process
                 proc_close($process);
 
                 throw new \RuntimeException(
-                    'Command timed out after ' . $timeout . 's: ' . implode(' ', $command)
+                    'Command timed out after ' . $timeout . 's: ' . Redact::command($command)
                 );
             }
 
@@ -77,14 +84,64 @@ final class Process
         }
 
         if ($hasStdout) {
-            $stdout .= (string) stream_get_contents($pipes[1]);
+            $chunk = stream_get_contents($pipes[1]);
+            $truncated = self::append($stdout, is_string($chunk) ? $chunk : '') || $truncated;
             fclose($pipes[1]);
         }
 
-        $stderr .= (string) stream_get_contents($pipes[2]);
+        $chunk = stream_get_contents($pipes[2]);
+        $truncated = self::append($stderr, is_string($chunk) ? $chunk : '') || $truncated;
         fclose($pipes[2]);
         proc_close($process);
 
+        if ($truncated) {
+            $stdout .= "\n[output truncated]";
+            $stderr .= "\n[output truncated]";
+        }
+
         return new ProcessResult($exitCode, $stdout, $stderr);
+    }
+
+    private static function append(string &$buffer, string $chunk): bool
+    {
+        if ($chunk === '') {
+            return false;
+        }
+
+        $room = self::MAX_OUTPUT_BYTES - strlen($buffer);
+
+        if ($room <= 0) {
+            return true;
+        }
+
+        if (strlen($chunk) > $room) {
+            $buffer .= substr($chunk, 0, $room);
+
+            return true;
+        }
+
+        $buffer .= $chunk;
+
+        return false;
+    }
+
+    /** @param list<string> $command @return list<string> */
+    private static function withProcessGroup(array $command): array
+    {
+        if (function_exists('posix_kill') && is_executable('/usr/bin/setsid')) {
+            return array_merge(['/usr/bin/setsid'], $command);
+        }
+
+        return $command;
+    }
+
+    private static function killTree($process, int $pid): void
+    {
+        if ($pid > 0 && function_exists('posix_kill')) {
+            @posix_kill(-$pid, 9);
+            @posix_kill($pid, 9);
+        }
+
+        @proc_terminate($process, 9);
     }
 }

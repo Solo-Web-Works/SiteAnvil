@@ -7,9 +7,11 @@ namespace SiteAnvil;
 use PDO;
 use SiteAnvil\Ops\Registry;
 use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Redact;
 
 /**
- * Takes one queued job and runs it. Started by systemd as root (M0: also runnable as a dev user).
+ * Takes one queued job and runs it. Started by systemd as root.
+ * Secrets are removed from the logged result and error text.
  */
 final class Worker
 {
@@ -27,24 +29,31 @@ final class Worker
 
         $id = (int) $job['id'];
         $type = (string) $job['type'];
-        $log = new Logger($this->logDir() . '/' . $id . '.log');
-
-        $log->info("Job {$id} start: {$type}");
+        $log = null;
 
         try {
+            $log = new Logger($this->logDir() . '/' . $id . '.log');
+            $log->info("Job {$id} start: {$type}");
+
             $payload = json_decode((string) $job['payload'], true);
             if (!is_array($payload)) {
                 throw new \RuntimeException('Job payload is not a JSON object.');
             }
 
             $result = Registry::make($type)->run($payload, $log);
-            $log->info('Job result: ' . json_encode($result, JSON_UNESCAPED_SLASHES));
+            $safe = Redact::result($result);
+            $log->info('Job result: ' . json_encode($safe, JSON_UNESCAPED_SLASHES));
             $queue->finish($id, $log->path());
 
             return true;
         } catch (\Throwable $e) {
-            $log->error($e->getMessage());
-            $queue->fail($id, $e->getMessage(), $log->path());
+            $message = Redact::text($e->getMessage());
+
+            if ($log !== null) {
+                $log->error($message);
+            }
+
+            $queue->fail($id, $message, $log?->path());
 
             return true;
         }
@@ -65,7 +74,7 @@ final class Worker
     {
         $dir = (string) $this->config->get('paths.logs') . '/jobs';
 
-        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             throw new \RuntimeException("Cannot create log directory {$dir}.");
         }
 
