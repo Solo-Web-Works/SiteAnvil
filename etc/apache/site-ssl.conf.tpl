@@ -10,9 +10,19 @@
 
     <Directory {{path}}>
         Options -Indexes +FollowSymLinks
-        AllowOverride All
+        # .htaccess files cannot change handlers, options or redirects.
+        AllowOverride None
         Require all granted
         DirectoryIndex index.php
+
+        # Fixed WordPress permalink rules. WordPress still writes .htaccess,
+        # but Apache ignores it.
+        RewriteEngine On
+        RewriteBase /
+        RewriteRule ^index\.php$ - [L]
+        RewriteCond %{REQUEST_FILENAME} !-f
+        RewriteCond %{REQUEST_FILENAME} !-d
+        RewriteRule . /index.php [L]
 
         # Do not serve hidden metadata files such as .siteanvil.json or .htaccess.
         <FilesMatch "^\\.">

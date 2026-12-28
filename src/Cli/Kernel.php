@@ -127,8 +127,8 @@ final class Kernel
           core blog                 Show the core version of one site.
           core check blog           Read the installed version and the latest wordpress.org version.
           core update blog          Update WordPress core and upgrade its database.
-          The web pages are http://siteanvil.test/plugins, /plugins/ssl and /plugins/core
-          Turn a plugin on or off at http://siteanvil.test/plugins or with plugin:enable/disable.
+          The web pages are https://siteanvil.test/plugins, /plugins/ssl and /plugins/core
+          Turn a plugin on or off at https://siteanvil.test/plugins or with plugin:enable/disable.
 
         Site logs:
           Each site writes logs/error.log and logs/access.log in its own folder.
@@ -147,13 +147,13 @@ final class Kernel
           Plugin actions: install, activate, deactivate, update, remove.
           Theme actions: install, activate, remove.
           Remove deletes the plugin or theme files. An active theme is not deleted.
-          For many sites at once, use the web page: http://siteanvil.test/bulk
+          For many sites at once, use the web page: https://siteanvil.test/bulk
           The Bulk page also starts or stops many sites at once (kind: site).
 
         Versions:
           versions blog             Scan one site and print the installed and wordpress.org versions.
           versions --all            Scan every running site.
-          The web page is http://siteanvil.test/versions
+          The web page is https://siteanvil.test/versions
 
         Examples:
           siteanvil doctor

@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 /*
- * AdminerEvo wrapper for SiteAnvil.
+ * Adminer wrapper for SiteAnvil.
  *
  * The browser must have a SiteAnvil login. Opening a site database requires a POST
- * from the Databases page with the control-plane CSRF token. AdminerEvo itself is
+ * from the Databases page with the control-plane CSRF token. Adminer itself is
  * not reachable without this wrapper.
  */
 
@@ -14,6 +14,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Plugins\PluginManager;
+use SiteAnvil\Support\Release;
 use SiteAnvil\Web\Session;
 use SiteAnvil\Web\Users;
 
@@ -36,7 +37,7 @@ if ($userId === null) {
     exit;
 }
 
-$adminerFile = $root . '/vendor/adminerevo/adminer-4.8.4.php';
+$adminerFile = $root . '/vendor/adminer/adminer-' . Release::ADMINER_VERSION . '.php';
 
 /** Stop with a short message page. No paths and no secrets go to the browser. */
 $fail = static function (int $status, string $heading, string $message): never {
@@ -70,11 +71,13 @@ if (!PluginManager::isEnabled('database', $pdo)) {
     exit;
 }
 
-if (!is_file($adminerFile)) {
+$adminerHash = is_file($adminerFile) ? @hash_file('sha256', $adminerFile) : false;
+
+if (!is_string($adminerHash) || !hash_equals(Release::ADMINER_SHA256, $adminerHash)) {
     session_write_close();
     $fail(
         503,
-        'AdminerEvo is not installed',
+        'Adminer is not installed or failed the checksum check',
         'Run sudo bash install/install.sh on the server, then reload this page.'
     );
 }
@@ -88,7 +91,7 @@ if ($isFile) {
     if (str_contains($file, '..')
         || preg_match('#^[A-Za-z0-9_./-]+\.(css|js|png|gif|svg|ico|woff2?|ttf|eot)$#i', $file) !== 1) {
         session_write_close();
-        $fail(400, 'Bad file request', 'That AdminerEvo asset name is not allowed.');
+                    $fail(400, 'Bad file request', 'That Adminer asset name is not allowed.');
     }
 }
 
@@ -108,8 +111,8 @@ if ($method === 'POST' && isset($_POST['site'])) {
 $hasLogin = isset($_GET['username']);
 $autoLogin = $method === 'POST' && $siteSlug !== '';
 
-// AdminerEvo sends its own navigation requests without our site parameter.
-// They still need a SiteAnvil login, and AdminerEvo checks its own session auth.
+// Adminer sends its own navigation requests without our site parameter.
+// They still need a SiteAnvil login, and Adminer checks its own session auth.
 $adminerFollowup = $siteSlug === '' && $hasLogin && isset($_GET['server']);
 
 if (!$isFile) {
@@ -134,7 +137,7 @@ if (!$isFile) {
 
         if (!$autoLogin && !$hasLogin) {
             session_write_close();
-            $fail(403, 'Open AdminerEvo from the Databases page', 'Use the Open in AdminerEvo button so the request carries a CSRF token.');
+            $fail(403, 'Open Adminer from the Databases page', 'Use the Open in Adminer button so the request carries a CSRF token.');
         }
 
         if ($autoLogin) {
@@ -148,11 +151,11 @@ if (!$isFile) {
         }
     } elseif (!$hasLogin) {
         session_write_close();
-        $fail(403, 'Open AdminerEvo from the Databases page', 'Use the Open in AdminerEvo button so the request carries a CSRF token.');
+                    $fail(403, 'Open Adminer from the Databases page', 'Use the Open in Adminer button so the request carries a CSRF token.');
     }
 }
 
-// Close the control-plane session before AdminerEvo uses its own session.
+// Close the control-plane session before Adminer uses its own session.
 session_write_close();
 
 if (!$isFile) {
@@ -177,13 +180,24 @@ if (!$isFile) {
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
-    session_start();
 
     if ($autoLogin) {
-        // New automatic sign-in: drop any old AdminerEvo session data and rotate the ID.
+        // New automatic sign-in: clear old Adminer session data, rotate the ID and
+        // set the CSRF token Adminer 6 checks on a login POST. SiteAnvil already
+        // checked its own CSRF token before it set $_POST['auth'].
+        session_start();
         $_SESSION = [];
         session_regenerate_id(true);
+        $tokenSeed = bin2hex(random_bytes(16));
+        $_SESSION['token'] = $tokenSeed;
+        $tokenKey = bin2hex(random_bytes(16));
+        $_POST['token'] = bin2hex($tokenKey ^ $tokenSeed) . ':' . $tokenKey;
+        session_write_close();
     }
+}
+
+if (!isset($_SERVER['HTTP_SEC_FETCH_SITE'])) {
+    $_SERVER['HTTP_SEC_FETCH_SITE'] = '';
 }
 
 require $adminerFile;

@@ -3,11 +3,11 @@
 /** @var bool $adminerReady */
 ?>
 <h1>Site databases</h1>
-<p class="muted">Each site has its own database. The table count and size come from the database server. Use AdminerEvo to browse and edit the tables and rows.</p>
-<p class="muted">The <strong>Open in AdminerEvo</strong> button opens a new tab and signs in to that site's database. Changes there go straight to the site database.</p>
+<p class="muted">Each site has its own database. The table count and size come from the database server. Use Adminer to browse and edit the tables and rows.</p>
+<p class="muted">The <strong>Open in Adminer</strong> button opens a new tab and signs in to that site's database. Changes there go straight to the site database.</p>
 
 <?php if (!$adminerReady): ?>
-<p class="flash flash-error">AdminerEvo is not installed. Run <span class="mono">sudo bash install/install.sh</span> on the server, then reload this page.</p>
+<p class="flash flash-error">Adminer is not installed. Run <span class="mono">sudo bash install/install.sh</span> on the server, then reload this page.</p>
 <?php endif; ?>
 
 <?php if ($rows === []): ?>
@@ -41,10 +41,10 @@
             <form method="post" action="/adminer/" target="_blank" rel="noreferrer" class="inline">
                 <input type="hidden" name="_token" value="<?= e($csrf ?? '') ?>">
                 <input type="hidden" name="site" value="<?= e($row['slug']) ?>">
-                <button class="btn btn-small" type="submit">Open in AdminerEvo</button>
+                <button class="btn btn-small" type="submit">Open in Adminer</button>
             </form>
             <?php else: ?>
-            <span class="badge badge-unknown">AdminerEvo missing</span>
+            <span class="badge badge-unknown">Adminer missing</span>
             <?php endif; ?>
         </td>
     </tr>

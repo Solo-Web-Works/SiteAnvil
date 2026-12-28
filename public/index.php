@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
- * Front controller for the control plane at http://siteanvil.test.
+ * Front controller for the control plane at https://siteanvil.test.
  * Every request goes here (see FallbackResource in the vhost).
  */
 

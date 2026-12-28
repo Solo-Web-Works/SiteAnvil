@@ -10,6 +10,14 @@ LOG_DIR=/var/log/siteanvil
 BACKUP_DIR=/var/backups/siteanvil
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Pinned releases come from one place, src/Support/Release.php.
+RELEASE_WP_VERSION="$(php -r 'require $argv[1] . "/src/Support/Release.php"; echo SiteAnvil\Support\Release::WP_CLI_VERSION;' "$SOURCE_DIR")"
+RELEASE_WP_SHA256="$(php -r 'require $argv[1] . "/src/Support/Release.php"; echo SiteAnvil\Support\Release::WP_CLI_SHA256;' "$SOURCE_DIR")"
+RELEASE_WP_URL="$(php -r 'require $argv[1] . "/src/Support/Release.php"; echo SiteAnvil\Support\Release::WP_CLI_URL;' "$SOURCE_DIR")"
+RELEASE_ADMINER_VERSION="$(php -r 'require $argv[1] . "/src/Support/Release.php"; echo SiteAnvil\Support\Release::ADMINER_VERSION;' "$SOURCE_DIR")"
+RELEASE_ADMINER_SHA256="$(php -r 'require $argv[1] . "/src/Support/Release.php"; echo SiteAnvil\Support\Release::ADMINER_SHA256;' "$SOURCE_DIR")"
+RELEASE_ADMINER_URL="$(php -r 'require $argv[1] . "/src/Support/Release.php"; echo SiteAnvil\Support\Release::ADMINER_URL;' "$SOURCE_DIR")"
+
 # Names from the earlier WP Dev install. An old server is migrated below.
 OLD_APP_DIR=/srv/wpdev
 OLD_CONF_DIR=/etc/wpdev
@@ -99,7 +107,10 @@ fi
 
 say "Directories"
 install -d -m 0750 "$APP_DIR" "$CONF_DIR"
-install -d -m 0700 "$CONF_DIR/ssl"
+# www-data must enter the config folder to read config.php.
+chown root:www-data "$CONF_DIR"
+chmod 0750 "$CONF_DIR"
+install -d -m 0700 -o root -g root "$CONF_DIR/ssl"
 install -d -m 0750 "$LOG_DIR" "$LOG_DIR/jobs"
 install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/state"
 install -d -m 0750 -o root -g www-data /var/lib/siteanvil
@@ -119,65 +130,131 @@ if [[ "$HAS_OLD" -eq 1 ]]; then
 fi
 
 say "Code copy"
-# Remove stale files that must never be served or executed.
-rm -rf "$APP_DIR/.tmp" "$APP_DIR/notes" "$APP_DIR/tests"
-rm -f "$APP_DIR/config/config.php" "$APP_DIR/wp-calls.log"
-if command -v rsync >/dev/null 2>&1; then
-    # Do not use --delete-excluded: the downloaded vendor/adminerevo file must stay.
-    rsync -a --delete \
-        --exclude '.git' --exclude '.tmp' --exclude 'notes' --exclude 'tests' \
-        --exclude '*.log' --exclude 'vendor' --exclude 'config/config.php' \
-        "$SOURCE_DIR/" "$APP_DIR/"
-else
-    for item in bin src views public plugins sql etc systemd install README.md CHANGELOG.md; do
-        rm -rf "$APP_DIR/$item"
-        cp -a "$SOURCE_DIR/$item" "$APP_DIR/$item"
-    done
-    install -m 0640 "$SOURCE_DIR/config/config.example.php" "$APP_DIR/config/config.example.php"
-fi
+# Copy only runtime files. Never copy .git, .tmp, notes, tests, logs, config/config.php
+# or an unverified vendor tree. Remove stale files left by older installs.
+install -d -m 0750 "$APP_DIR/config" "$APP_DIR/vendor"
+rm -f "$APP_DIR/config/config.php"
+for item in bin src views public plugins sql etc systemd install; do
+    if [[ -e "$SOURCE_DIR/$item" ]]; then
+        rm -rf -- "${APP_DIR:?}/$item"
+        cp -a -- "$SOURCE_DIR/$item" "$APP_DIR/$item"
+    fi
+done
+for item in README.md CHANGELOG.md THIRD_PARTY_NOTICES.md; do
+    if [[ -f "$SOURCE_DIR/$item" ]]; then
+        install -m 0640 "$SOURCE_DIR/$item" "$APP_DIR/$item"
+    else
+        rm -f "$APP_DIR/$item"
+    fi
+done
+install -m 0640 "$SOURCE_DIR/config/config.example.php" "$APP_DIR/config/config.example.php"
+# Keep only the verified Adminer folder under vendor. Adminer itself is checked below.
+find "$APP_DIR/vendor" -mindepth 1 -maxdepth 1 ! -name adminer -exec rm -rf -- {} +
+shopt -s dotglob nullglob
+for existing in "$APP_DIR"/*; do
+    name="${existing##*/}"
+    case "$name" in
+        bin|src|views|public|plugins|sql|etc|systemd|install|config|vendor|README.md|CHANGELOG.md|THIRD_PARTY_NOTICES.md|RELEASE) ;;
+        *) rm -rf -- "$existing" ;;
+    esac
+done
+shopt -u dotglob nullglob
 chown -R root:www-data "$APP_DIR"
 find "$APP_DIR" -type d -exec chmod 0750 {} +
 find "$APP_DIR" -type f -exec chmod 0640 {} +
 chmod 0750 "$APP_DIR/bin/siteanvil"
 
-say "AdminerEvo"
-# Database editor for the database plugin. One PHP file, downloaded from the AdminerEvo release.
-ADMINER_DIR="$APP_DIR/vendor/adminerevo"
-ADMINER_FILE="$ADMINER_DIR/adminer-4.8.4.php"
-ADMINER_URL="https://github.com/adminerevo/adminerevo/releases/download/v4.8.4/adminer-4.8.4.php"
-ADMINER_SHA256="e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149"
+# Record the installed version and source commit. A dev checkout can be dirty;
+# release builds from a clean tag show dirty=no.
+RELEASE_VERSION="$(php -r 'require $argv[1] . "/src/Config.php"; echo SiteAnvil\Config::VERSION;' "$SOURCE_DIR")"
+RELEASE_COMMIT="unknown"
+RELEASE_DIRTY="unknown"
+if command -v git >/dev/null 2>&1 && git -C "$SOURCE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    RELEASE_COMMIT="$(git -C "$SOURCE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+    if [[ -z "$(git -C "$SOURCE_DIR" status --porcelain 2>/dev/null)" ]]; then
+        RELEASE_DIRTY="no"
+    else
+        RELEASE_DIRTY="yes"
+    fi
+fi
+printf 'version=%s\ncommit=%s\ndirty=%s\ninstalled_at=%s\n' \
+    "$RELEASE_VERSION" "$RELEASE_COMMIT" "$RELEASE_DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    > "$APP_DIR/RELEASE"
+chown root:www-data "$APP_DIR/RELEASE"
+chmod 0640 "$APP_DIR/RELEASE"
+
+say "WP-CLI"
+# WP-CLI runs site code with the site user privileges. Install the pinned release
+# and verify its checksum on every install. Do not keep an unverified binary.
+WP_CLI_BIN=/usr/local/bin/wp
+if [[ -f "$WP_CLI_BIN" ]] && echo "$RELEASE_WP_SHA256  $WP_CLI_BIN" | sha256sum -c - >/dev/null 2>&1; then
+    echo "WP-CLI ${RELEASE_WP_VERSION} is already installed and matches the pinned checksum."
+else
+    install -d -m 0755 /usr/local/bin
+    TMP_WP=/usr/local/bin/.wp-cli.tmp
+    rm -f "$TMP_WP"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --proto '=https' --tlsv1.2 --max-time 120 "$RELEASE_WP_URL" -o "$TMP_WP" || true
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --https-only -T 120 -O "$TMP_WP" "$RELEASE_WP_URL" || true
+    else
+        echo "curl or wget is needed to download WP-CLI." >&2
+    fi
+    if [[ -f "$TMP_WP" ]] && echo "$RELEASE_WP_SHA256  $TMP_WP" | sha256sum -c - >/dev/null 2>&1; then
+        install -m 0755 "$TMP_WP" "$WP_CLI_BIN"
+        rm -f "$TMP_WP"
+        echo "Installed WP-CLI ${RELEASE_WP_VERSION} to $WP_CLI_BIN"
+    else
+        rm -f "$TMP_WP"
+        echo "Could not install the pinned WP-CLI ${RELEASE_WP_VERSION} from $RELEASE_WP_URL." >&2
+        echo "Expected SHA-256: $RELEASE_WP_SHA256" >&2
+        exit 1
+    fi
+fi
+chown root:root "$WP_CLI_BIN"
+chmod 0755 "$WP_CLI_BIN"
+
+say "Adminer"
+# Database editor for the database plugin. One PHP file from the maintained Adminer
+# release. The old AdminerEvo fork is removed when it is present.
+ADMINER_DIR="$APP_DIR/vendor/adminer"
+ADMINER_FILE="$ADMINER_DIR/adminer-${RELEASE_ADMINER_VERSION}.php"
+rm -rf "$APP_DIR/vendor/adminerevo"
+rm -f "$ADMINER_FILE.tmp"
 
 # A file that is already there must also match the pinned hash.
-if [[ -f "$ADMINER_FILE" ]] && ! echo "$ADMINER_SHA256  $ADMINER_FILE" | sha256sum -c - >/dev/null 2>&1; then
+if [[ -f "$ADMINER_FILE" ]] && ! echo "$RELEASE_ADMINER_SHA256  $ADMINER_FILE" | sha256sum -c - >/dev/null 2>&1; then
     rm -f "$ADMINER_FILE"
-    echo "Removed an AdminerEvo file that failed the checksum check." >&2
+    echo "Removed an Adminer file that failed the checksum check." >&2
 fi
 
+install -d -m 0750 "$ADMINER_DIR"
+# Keep only the pinned file. Remove other Adminer versions left by older installs.
+find "$ADMINER_DIR" -maxdepth 1 -type f -name 'adminer-*.php' ! -name "$(basename "$ADMINER_FILE")" -delete 2>/dev/null || true
+
 if [[ ! -f "$ADMINER_FILE" ]]; then
-    install -d -m 0750 "$ADMINER_DIR"
-    rm -f "$ADMINER_FILE.tmp"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 "$ADMINER_URL" -o "$ADMINER_FILE.tmp" || true
+        curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 "$RELEASE_ADMINER_URL" -o "$ADMINER_FILE.tmp" || true
     elif command -v wget >/dev/null 2>&1; then
-        wget -q --https-only -T 60 -O "$ADMINER_FILE.tmp" "$ADMINER_URL" || true
+        wget -q --https-only -T 60 -O "$ADMINER_FILE.tmp" "$RELEASE_ADMINER_URL" || true
     else
-        echo "curl or wget is needed to download AdminerEvo." >&2
+        echo "curl or wget is needed to download Adminer." >&2
     fi
     if [[ -f "$ADMINER_FILE.tmp" ]]; then
-        if echo "$ADMINER_SHA256  $ADMINER_FILE.tmp" | sha256sum -c - >/dev/null 2>&1; then
+        if echo "$RELEASE_ADMINER_SHA256  $ADMINER_FILE.tmp" | sha256sum -c - >/dev/null 2>&1; then
             mv "$ADMINER_FILE.tmp" "$ADMINER_FILE"
-            echo "Downloaded AdminerEvo 4.8.4 to $ADMINER_FILE"
+            echo "Downloaded Adminer ${RELEASE_ADMINER_VERSION} to $ADMINER_FILE"
         else
             rm -f "$ADMINER_FILE.tmp"
-            echo "AdminerEvo download failed the checksum check. The database page will show a warning." >&2
+            echo "Adminer download failed the checksum check. The database page will show a warning." >&2
         fi
     else
-        echo "Could not download AdminerEvo. The database page will show a warning. Get it from $ADMINER_URL" >&2
+        echo "Could not download Adminer. The database page will show a warning. Get it from $RELEASE_ADMINER_URL" >&2
     fi
 fi
 
 if [[ -f "$ADMINER_FILE" ]]; then
-    chown root:www-data "$ADMINER_DIR" "$ADMINER_FILE" 2>/dev/null || true
+    chown root:www-data "$APP_DIR/vendor" "$ADMINER_DIR" "$ADMINER_FILE" 2>/dev/null || true
     chmod 0750 "$ADMINER_DIR" 2>/dev/null || true
     chmod 0640 "$ADMINER_FILE" 2>/dev/null || true
 fi
@@ -219,6 +296,9 @@ if [[ ! -f "$CONF_DIR/config.php" ]]; then
     fi
     chmod 0640 "$CONF_DIR/config.php"
 fi
+
+# Existing configs used the old http URL. The control plane now redirects to HTTPS.
+sed -i "s|'http://siteanvil.test'|'https://siteanvil.test'|g" "$CONF_DIR/config.php"
 
 say "Config permissions"
 # www-data must read the config to reach the state database. It holds no root password.
@@ -293,10 +373,30 @@ systemctl daemon-reload
 systemctl enable --now siteanvil-worker
 systemctl restart siteanvil-worker
 
+say "Control TLS"
+# The control plane serves HTTPS with a local self-signed certificate.
+TLS_DIR="$CONF_DIR/tls"
+TLS_CERT="$TLS_DIR/cert.pem"
+TLS_KEY="$TLS_DIR/key.pem"
+install -d -m 0700 -o root -g root "$TLS_DIR"
+if [[ ! -f "$TLS_CERT" || ! -f "$TLS_KEY" ]] || ! openssl x509 -in "$TLS_CERT" -noout -checkend 2592000 >/dev/null 2>&1; then
+    rm -f "$TLS_CERT" "$TLS_KEY"
+    if ! openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 \
+        -keyout "$TLS_KEY" -out "$TLS_CERT" \
+        -subj '/CN=siteanvil.test' -addext 'subjectAltName=DNS:siteanvil.test' >/dev/null 2>&1; then
+        echo "Could not create the control-plane certificate with openssl." >&2
+        exit 1
+    fi
+fi
+chown root:root "$TLS_DIR" "$TLS_CERT" "$TLS_KEY"
+chmod 0700 "$TLS_DIR"
+chmod 0600 "$TLS_KEY"
+chmod 0644 "$TLS_CERT"
+
 say "Apache"
-# The siteanvil vhost uses Header (mod_headers). Site vhosts send PHP to PHP-FPM via proxy_fcgi.
-# The SSL plugin needs mod_ssl for the port 443 vhost.
-for mod in headers proxy proxy_fcgi ssl; do
+# The siteanvil vhost uses Header (mod_headers). Site vhosts send PHP to PHP-FPM via proxy_fcgi
+# and need mod_rewrite for the fixed permalink rules. The SSL plugin needs mod_ssl.
+for mod in headers proxy proxy_fcgi ssl rewrite; do
     if [[ ! -L "/etc/apache2/mods-enabled/${mod}.load" ]]; then
         a2enmod "$mod" >/dev/null
     fi
@@ -335,7 +435,7 @@ SITEANVIL_CONFIG="$CONF_DIR/config.php" php "$APP_DIR/bin/siteanvil" doctor || t
 cat <<'DONE'
 
 Install finished.
-  Control plane: http://siteanvil.test
+  Control plane: https://siteanvil.test
   Logs:          /var/log/siteanvil/
   Worker log:    /var/log/siteanvil/worker.log
 

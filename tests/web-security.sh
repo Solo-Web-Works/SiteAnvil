@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Web checks for the security fixes: JSON auth, headers, CSRF, login throttle,
-# signed password change, and AdminerEvo gating. Private MariaDB, no root.
+# signed password change, and Adminer gating. Private MariaDB, no root.
 # Run: bash tests/web-security.sh
 set -uo pipefail
 
@@ -59,6 +59,7 @@ return [
         'a2dissite' => '$T/stub/a2dissite',
         'hosts' => '$T/hosts',
         'wp_cli' => '$T/stub/wp',
+        'wp_cli_sha256' => '$(printf '#!/bin/sh\nexit 0\n' | sha256sum | awk '{print $1}')',
     ],
     'owner' => ['user' => '$(id -un)', 'group' => '$(id -un)'],
     'web' => ['base_url' => 'http://127.0.0.1:8097'],
@@ -202,8 +203,8 @@ req "$T/cookies4.txt" -X POST "$BASE/login" --data-urlencode "_token=$TOKEN4" --
 eq "login with changed password" "303" "$CODE"
 JAR="$T/cookies4.txt"
 
-# 7. AdminerEvo needs POST + CSRF; GET with a site is refused.
-if [ -f "$ROOT/vendor/adminerevo/adminer-4.8.4.php" ]; then
+# 7. Adminer needs POST + CSRF; GET with a site is refused.
+if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
     req "$JAR" "$BASE/adminer/?site=alpha"
     eq "Adminer GET with site is refused" "403" "$CODE"
     has "Adminer GET refusal names the Databases page" "Databases page" "$BODY"
@@ -215,11 +216,11 @@ if [ -f "$ROOT/vendor/adminerevo/adminer-4.8.4.php" ]; then
     has "database page has hidden site" 'name="site" value="alpha"' "$BODY"
     TOKEN="$(token)"
     req "$JAR" -X POST "$BASE/adminer/" --data-urlencode "_token=$TOKEN" --data-urlencode "site=alpha"
-    eq "Adminer POST redirects" "302" "$CODE"
+    eq "Adminer POST redirects" "303" "$CODE"
     ADMINER_NEXT="$BASE/adminer/$LOCATION"
     req "$JAR" "$ADMINER_NEXT"
     eq "Adminer page opens after POST" "200" "$CODE"
-    has "Adminer page shows AdminerEvo" "AdminerEvo" "$BODY"
+    has "Adminer page shows Adminer" "Adminer" "$BODY"
     has "Adminer page shows the database" "wp_alpha" "$BODY"
     req "$JAR" "$BASE/adminer/?file=default.css"
     eq "Adminer stylesheet loads" "200" "$CODE"
@@ -228,7 +229,7 @@ if [ -f "$ROOT/vendor/adminerevo/adminer-4.8.4.php" ]; then
     req "$JAR" "$BASE/adminer/?site=alpha&server=localhost&username=wp_alpha&db=wp_alpha"
     eq "Adminer page reopens with site" "200" "$CODE"
 else
-    echo "skip AdminerEvo page checks (vendor/adminerevo not installed)"
+    echo "skip Adminer page checks (vendor/adminer not installed)"
     req "$JAR" "$BASE/adminer/?site=alpha"
     eq "Adminer gate is checked" "403" "$CODE"
 fi

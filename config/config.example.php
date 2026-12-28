@@ -26,10 +26,11 @@ return [
         'apache_mods' => '/etc/apache2/mods-enabled',
         'hosts' => '/etc/hosts',
         'wp_cli' => '/usr/local/bin/wp',
+        'wp_cli_sha256' => '9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161',
     ],
 
     'web' => [
-        'base_url' => 'http://siteanvil.test',
+        'base_url' => 'https://siteanvil.test',
     ],
 
     'owner' => [

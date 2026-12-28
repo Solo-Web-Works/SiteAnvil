@@ -104,6 +104,7 @@ final class CoreManage implements Operation
 
         try {
             Wp::run($config, $log, $path, ['core', 'update', '--skip-plugins', '--skip-themes'], self::TIMEOUT);
+            Wp::run($config, $log, $path, ['core', 'verify-checksums', '--skip-plugins', '--skip-themes'], self::TIMEOUT);
             $version = self::version($config, $log, $path);
             $now = date('Y-m-d H:i:s');
 

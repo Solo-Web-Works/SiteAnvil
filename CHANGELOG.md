@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-12-28 — Security stage 2 (host boundary, supply chain, release controls)
+
+This stage fixes the remaining network, vhost, dependency and release controls from `notes/audit-results.md`: H-06, N-07, S3-01 to S3-06 and the related Adminer findings. No new third-party dependency was added. Existing tools (`openssl`, `sha256sum`, `curl`/`wget`, PHP hash functions) are used.
+
+### Added files
+
+| File | Change |
+|---|---|
+| `src/Support/Release.php` | One source for the pinned WP-CLI 3.0.1 and Adminer 6.3.4 versions, URLs and SHA-256 sums, plus the hash check helper. |
+| `THIRD_PARTY_NOTICES.md` | License and source list for WP-CLI, Adminer, WordPress and the bundled fonts. |
+| `.github/workflows/ci.yml` | CI with pinned checkout action, read-only token, PHP and shell syntax checks, a secret scan and the three tracked test suites. |
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `install/install.sh` | Copies only runtime files and removes stale dev files and old AdminerEvo files; installs and verifies pinned WP-CLI 3.0.1; installs and verifies Adminer 6.3.4; generates a self-signed control-plane certificate in `/etc/siteanvil/tls/`; enables `mod_rewrite`; updates old config URLs to HTTPS; records the version and commit in `/srv/siteanvil/RELEASE`. Keeps `/etc/siteanvil` as `root:www-data` mode `0750` so `www-data` can open the config file. |
+| `etc/apache/siteanvil.test.conf` | Control plane listens on HTTPS with a self-signed certificate and HSTS. HTTP redirects to HTTPS. |
+| `etc/apache/site.conf.tpl`, `etc/apache/site-ssl.conf.tpl` | Replaces `AllowOverride All` with `AllowOverride None` and adds fixed WordPress rewrite rules in the vhost. |
+| `src/Site/Wp.php` | Checks the WP-CLI SHA-256 before every run and refuses a mismatch; `chown()` accepts an optional logger for the root-only test. |
+| `src/Ops/CreateSite.php` | Verifies WordPress core checksums after download; installs, verifies and only then activates optional plugins. |
+| `src/Ops/ItemManage.php` | Verifies plugin checksums after install and update actions. WP-CLI 3.0.1 has no theme checksum command, so themes are not changed by this check. |
+| `plugins/core/Ops/CoreManage.php` | Verifies WordPress core checksums after a core update. |
+| `plugins/database/Database.php` | Uses the `Release` pins and the `vendor/adminer` path; reports the file as Adminer. |
+| `plugins/database/plugin.json`, `plugins/database/views/page.php` | Rename the editor from AdminerEvo to Adminer. |
+| `public/adminer/index.php` | Loads Adminer 6.3.4 from `vendor/adminer`, verifies its SHA-256 on each request, and sets the Adminer login CSRF token during the SiteAnvil POST+CSRF auto-login. |
+| `public/index.php` | Updates the front-controller comment to HTTPS. |
+| `src/Cli/Doctor.php` | Fails on a WP-CLI checksum or version mismatch; adds a control-plane TLS key check and checks the `www-data` config read and database login path. |
+| `src/Cli/Kernel.php` | Updates help URLs to HTTPS. |
+| `src/Config.php`, `config/config.example.php` | Defaults to `https://siteanvil.test` and adds `paths.wp_cli_sha256`. |
+| `tests/unit-security.php` | Adds checks for release pins, WP-CLI hash refusal, vhost lockdown, control-plane TLS and Adminer path/version. |
+| `tests/security-regression.sh` | Adds vhost override/rewrite checks, core/plugin checksum verification checks, a checksum failure check, and the new Adminer path/hash. |
+| `tests/web-security.sh` | Uses the Adminer 6.3.4 path and tests the updated login flow. |
+| `tests/fixtures/fake-wp` | Supports a checksum failure marker for tests. |
+| `tests/root-isolation.sh` | Uses the `rootcheck` site folder so the matching site user is removed at the end, and calls `chown()` with an optional logger. |
+| `README.md` | Documents HTTPS, vhost lockdown, pinned WP-CLI, Adminer 6.3.4, checksum checks, runtime whitelist, CI and install records. |
+
+### Tests
+
+```bash
+php tests/unit-security.php
+bash tests/security-regression.sh
+bash tests/web-security.sh
+```
+
 ## 2026-12-27 — Security patch (approved audit findings C-01 to C-03 and related fixes)
 
 This patch starts with the critical findings in `notes/audit-results.md` and also fixes parts of the High, Medium, Low, N-series and release-gate findings that depend on the same code. No new third-party dependency was added. Existing tools (`setpriv`, `useradd`, `userdel`, `sha256sum`, `openssl`, PHP `posix`) were used.

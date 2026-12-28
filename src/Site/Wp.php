@@ -8,6 +8,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 use SiteAnvil\Support\Redact;
+use SiteAnvil\Support\Release;
 
 /**
  * Runs wp-cli in a site directory as the unprivileged per-site user, and gives the
@@ -29,6 +30,15 @@ final class Wp
     public static function output(Config $config, Logger $log, string $path, array $args, int $timeout = 300): string
     {
         $wp = (string) $config->get('paths.wp_cli');
+        $expected = (string) $config->get('paths.wp_cli_sha256', Release::WP_CLI_SHA256);
+
+        if (!Release::sha256Matches($wp, $expected)) {
+            throw new \RuntimeException(
+                'WP-CLI does not match the pinned release ' . Release::WP_CLI_VERSION
+                . '. Run: sudo bash install/install.sh'
+            );
+        }
+
         $command = array_merge([$wp], $args);
         $env = [];
         $slug = basename(rtrim($path, '/'));
@@ -66,7 +76,7 @@ final class Wp
         return $result->stdout;
     }
 
-    public static function chown(Config $config, Logger $log, string $path): void
+    public static function chown(Config $config, ?Logger $log, string $path): void
     {
         $slug = basename(rtrim($path, '/'));
 
@@ -93,7 +103,7 @@ final class Wp
             throw new \RuntimeException('chmod failed: ' . Redact::text($mode->output()));
         }
 
-        $log->info("Gave {$path} to {$user}:{$group}");
+        $log?->info("Gave {$path} to {$user}:{$group}");
     }
 
     /** @param list<string> $args */

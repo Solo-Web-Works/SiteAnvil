@@ -13,9 +13,11 @@ use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\SiteUser;
+use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 use SiteAnvil\Support\Redact;
+use SiteAnvil\Support\Release;
 
 require dirname(__DIR__) . '/src/autoload.php';
 
@@ -212,9 +214,47 @@ try {
     check('Logger file mode is 0640', (fileperms($tmp . '/logs/job.log') & 0777) === 0640);
     unset($log);
 
-    // Adminer hash constant shape.
+    // Pinned third-party releases.
+    check('WP-CLI pin has a sha256', preg_match('/^[a-f0-9]{64}$/', Release::WP_CLI_SHA256) === 1);
+    check('WP-CLI URL matches the pinned version', str_contains(Release::WP_CLI_URL, '/v' . Release::WP_CLI_VERSION . '/'));
+    check('Adminer pin has a sha256', preg_match('/^[a-f0-9]{64}$/', Release::ADMINER_SHA256) === 1);
+    check('Adminer URL matches the pinned version', str_contains(Release::ADMINER_URL, '/v' . Release::ADMINER_VERSION . '/'));
+    $pinFile = $tmp . '/pin.bin';
+    file_put_contents($pinFile, 'pin');
+    check('Release sha256Matches accepts the matching hash', Release::sha256Matches($pinFile, (string) hash_file('sha256', $pinFile)));
+    check('Release sha256Matches rejects a wrong hash', !Release::sha256Matches($pinFile, str_repeat('0', 64)));
+
+    // WP-CLI must match the pinned hash before it runs.
+    $fakeWp = $tmp . '/fake-wp';
+    file_put_contents($fakeWp, "#!/bin/sh\nexit 0\n");
+    chmod($fakeWp, 0755);
+    $badWpConfig = new Config([
+        'paths' => ['wp_cli' => $fakeWp, 'wp_cli_sha256' => str_repeat('a', 64)],
+        'owner' => ['user' => 'www-data', 'group' => 'www-data'],
+    ]);
+    $wpLog = new Logger($tmp . '/wplog/job.log', false);
+    check('Wp rejects a checksum mismatch', throws(static fn () => Wp::run($badWpConfig, $wpLog, $tmp . '/www/blog', ['core', 'version'])));
+    unset($wpLog);
+
+    // Vhost templates ignore .htaccess overrides and keep fixed rewrite rules.
+    $siteTemplate = (string) file_get_contents(dirname(__DIR__) . '/etc/apache/site.conf.tpl');
+    $sslTemplate = (string) file_get_contents(dirname(__DIR__) . '/etc/apache/site-ssl.conf.tpl');
+    check('site vhost ignores .htaccess', str_contains($siteTemplate, 'AllowOverride None') && !str_contains($siteTemplate, 'AllowOverride All'));
+    check('site HTTPS vhost ignores .htaccess', str_contains($sslTemplate, 'AllowOverride None') && !str_contains($sslTemplate, 'AllowOverride All'));
+    check('site vhost has fixed permalink rewrite', str_contains($siteTemplate, 'RewriteRule . /index.php [L]'));
+    $controlTemplate = (string) file_get_contents(dirname(__DIR__) . '/etc/apache/siteanvil.test.conf');
+    check('control vhost redirects HTTP to HTTPS', str_contains($controlTemplate, 'Redirect permanent / https://siteanvil.test/'));
+    check('control vhost uses TLS and HSTS', str_contains($controlTemplate, 'SSLEngine on') && str_contains($controlTemplate, 'Strict-Transport-Security'));
+    $installer = (string) file_get_contents(dirname(__DIR__) . '/install/install.sh');
+    check('installer copies the runtime whitelist only', str_contains($installer, 'for item in bin src views public plugins sql etc systemd install; do') && !str_contains($installer, 'rsync'));
+    check('installer uses the shared release pins', str_contains($installer, 'src/Support/Release.php') && str_contains($installer, 'vendor/adminer'));
+    check('installer creates the control-plane certificate', str_contains($installer, 'subjectAltName=DNS:siteanvil.test'));
+
+    // Adminer pins come from Release.
     require_once dirname(__DIR__) . '/plugins/database/Database.php';
-    check('Adminer hash constant is sha256', preg_match('/^[a-f0-9]{64}$/', \SiteAnvil\Plugins\Database\Database::ADMINER_SHA256) === 1);
+    check('Adminer hash constant matches Release', \SiteAnvil\Plugins\Database\Database::ADMINER_SHA256 === Release::ADMINER_SHA256);
+    check('Adminer version constant matches Release', \SiteAnvil\Plugins\Database\Database::ADMINER_VERSION === Release::ADMINER_VERSION);
+    check('Adminer plugin points at vendor/adminer', str_contains(\SiteAnvil\Plugins\Database\Database::adminerFile(), '/vendor/adminer/adminer-' . Release::ADMINER_VERSION . '.php'));
 } finally {
     removeTree($tmp);
 }

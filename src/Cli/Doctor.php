@@ -6,6 +6,7 @@ namespace SiteAnvil\Cli;
 
 use SiteAnvil\Config;
 use SiteAnvil\Site\SiteUser;
+use SiteAnvil\Support\Release;
 
 /**
  * Health check used before and after install.
@@ -75,11 +76,23 @@ final class Doctor
             ? self::OK
             : self::FAIL, implode(', ', $this->missingSections()) ?: 'db, paths, web, owner, sites, backups');
 
+        $rows[] = $this->controlPlaneAccessCheck();
+
         $socket = (string) $this->config->get('db.socket');
         $rows[] = $this->row('mysql socket', file_exists($socket) ? self::OK : self::FAIL, $socket);
 
         $wp = (string) $this->config->get('paths.wp_cli');
-        if (is_file($wp) && is_executable($wp)) {
+        $wpExpected = (string) $this->config->get('paths.wp_cli_sha256', Release::WP_CLI_SHA256);
+
+        if (!is_file($wp) || !is_executable($wp)) {
+            $rows[] = $this->row('wp-cli', self::FAIL, "not executable: {$wp}; run: sudo bash install/install.sh");
+        } elseif (!Release::sha256Matches($wp, $wpExpected)) {
+            $rows[] = $this->row(
+                'wp-cli checksum',
+                self::FAIL,
+                'does not match pinned WP-CLI ' . Release::WP_CLI_VERSION . '; run: sudo bash install/install.sh'
+            );
+        } else {
             $wpCommand = [$wp, '--version'];
             $wrapError = '';
 
@@ -93,13 +106,15 @@ final class Doctor
             }
 
             if ($wrapError !== '') {
-                $rows[] = $this->row('wp-cli', self::WARN, 'cannot drop root for the version check: ' . $wrapError);
+                $rows[] = $this->row('wp-cli', self::FAIL, 'cannot drop root for the version check: ' . $wrapError);
             } else {
                 $result = $this->runSafe($wpCommand);
-                $rows[] = $this->row('wp-cli', $result->ok() ? self::OK : self::WARN, $result->output());
+                $rows[] = $this->row(
+                    'wp-cli',
+                    $result->ok() ? self::OK : self::FAIL,
+                    $result->ok() ? 'WP-CLI ' . Release::WP_CLI_VERSION . ' checksum and version ok' : 'version check failed: ' . $result->output()
+                );
             }
-        } else {
-            $rows[] = $this->row('wp-cli', self::FAIL, "not executable: {$wp}");
         }
 
         $rows[] = $this->row(
@@ -123,6 +138,17 @@ final class Doctor
             'web root',
             is_dir((string) $this->config->get('paths.webroot')) ? self::OK : self::FAIL,
             (string) $this->config->get('paths.webroot')
+        );
+
+        $tlsCert = '/etc/siteanvil/tls/cert.pem';
+        $tlsKey = '/etc/siteanvil/tls/key.pem';
+        $tlsKeyPrivate = is_file($tlsKey) && ((fileperms($tlsKey) & 0077) === 0);
+        $rows[] = $this->row(
+            'control TLS',
+            is_file($tlsCert) && is_file($tlsKey) && $tlsKeyPrivate ? self::OK : self::FAIL,
+            is_file($tlsCert) && is_file($tlsKey)
+                ? ($tlsKeyPrivate ? $tlsCert : 'key file is readable by group or others')
+                : 'missing control-plane certificate; run: sudo bash install/install.sh'
         );
 
         $rows[] = $this->row(
@@ -201,6 +227,50 @@ final class Doctor
         }
 
         return $rows;
+    }
+
+    /** The control plane runs as www-data. Check its config read and database login. */
+    private function controlPlaneAccessCheck(): array
+    {
+        $source = $this->config->source();
+
+        if (!str_starts_with($source, '/etc/siteanvil/')) {
+            return $this->row(
+                'control config access',
+                is_readable($source) ? self::OK : self::FAIL,
+                is_readable($source) ? $source : "not readable: {$source}"
+            );
+        }
+
+        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return $this->row(
+                'control config access',
+                is_readable($source) ? self::OK : self::FAIL,
+                is_readable($source) ? "readable: {$source}" : "not readable: {$source}"
+            );
+        }
+
+        $autoload = dirname(__DIR__) . '/autoload.php';
+        $code = 'require $argv[1]; $c = SiteAnvil\\Config::load($argv[2]); SiteAnvil\\Db::connect($c)->query(\'SELECT 1\');';
+
+        try {
+            $command = array_merge(
+                SiteUser::prefix('www-data'),
+                [PHP_BINARY, '-r', $code, $autoload, $source]
+            );
+            $result = $this->runSafe($command);
+            $ok = $result->ok();
+        } catch (\Throwable) {
+            $ok = false;
+        }
+
+        return $this->row(
+            'control config access',
+            $ok ? self::OK : self::FAIL,
+            $ok
+                ? 'www-data can read the config and reach the database'
+                : 'www-data cannot read the config or reach the database; run: sudo bash install/install.sh'
+        );
     }
 
     /** @return array{0: string, 1: string, 2: string} */

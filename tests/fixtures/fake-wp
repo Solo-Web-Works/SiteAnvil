@@ -5,6 +5,10 @@ printf '%s\n' "$*" >> "${WP_CALLS:-$PWD/wp-calls.log}"
 if [ -n "${WP_UID_LOG:-}" ]; then
     printf '%s\n' "$(id -u):$(id -g)" >> "$WP_UID_LOG"
 fi
+if [ "$2" = "verify-checksums" ] && { [ -n "${WP_VERIFY_FAIL:-}" ] || [ -f "$PWD/wp-verify-fail" ]; }; then
+    echo "Error: checksum verification failed." >&2
+    exit 1
+fi
 
 case "$1 $2" in
     "core download")

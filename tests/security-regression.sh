@@ -57,6 +57,7 @@ return [
         'a2dissite' => '$T/stub/a2dissite',
         'hosts' => '$T/hosts',
         'wp_cli' => '$ROOT/tests/fixtures/fake-wp',
+        'wp_cli_sha256' => '$(sha256sum "$ROOT/tests/fixtures/fake-wp" | awk '{print $1}')',
     ],
     'owner' => ['user' => '$(id -un)', 'group' => '$(id -un)'],
     'web' => ['base_url' => 'http://127.0.0.1:8098'],
@@ -142,6 +143,28 @@ has "pool runs as configured site user in non-root mode" "user = $(id -un)" "$(c
 VHOST="$T/apache/blog.conf"
 [ -f "$VHOST" ] && pass "vhost written" || fail "vhost written"
 has "vhost denies dotfiles" "Require all denied" "$(cat "$VHOST" 2>/dev/null)"
+has "vhost ignores .htaccess overrides" "AllowOverride None" "$(cat "$VHOST" 2>/dev/null)"
+hasnt "vhost does not allow .htaccess overrides" "AllowOverride All" "$(cat "$VHOST" 2>/dev/null)"
+has "vhost has fixed WordPress rewrite rule" "RewriteRule . /index.php [L]" "$(cat "$VHOST" 2>/dev/null)"
+has "site create verifies WordPress core checksums" "core verify-checksums" "$(cat "$CALLS" 2>/dev/null)"
+
+OUT="$(php bin/siteanvil plugin install blog classic-editor 2>&1)"; RC=$?
+eq "plugin install exit" "0" "$RC"
+has "plugin install verifies checksums" "plugin verify-checksums classic-editor" "$(cat "$CALLS" 2>/dev/null)"
+
+OUT="$(php bin/siteanvil theme install blog twentytwentyfour 2>&1)"; RC=$?
+eq "theme install exit" "0" "$RC"
+hasnt "theme install does not call an unsupported verify command" "theme verify-checksums" "$(cat "$CALLS" 2>/dev/null)"
+
+OUT="$(php bin/siteanvil core update blog 2>&1)"; RC=$?
+eq "core update exit" "0" "$RC"
+has "core update verifies WordPress checksums" "core verify-checksums" "$(cat "$CALLS" 2>/dev/null)"
+
+touch "$T/www/blog/wp-verify-fail"
+OUT="$(php bin/siteanvil plugin update blog classic-editor 2>&1)"; RC=$?
+eq "plugin update with bad checksum fails" "1" "$RC"
+has "bad checksum error is clear" "checksum" "$OUT"
+rm -f "$T/www/blog/wp-verify-fail"
 
 # --- Stored path mismatch is rejected by operations
 $MD "UPDATE instances SET path='$T/www/../evil' WHERE slug='blog'"
@@ -236,9 +259,9 @@ LEFTOVER_TMP="$(find /tmp -maxdepth 1 -name 'siteanvil-state-*' -user "$(id -un)
 eq "no temp folder left in /tmp" "" "$LEFTOVER_TMP"
 
 # --- Adminer hash constant matches the pinned value (if the file exists locally)
-if [ -f vendor/adminerevo/adminer-4.8.4.php ]; then
-    ACTUAL="$(sha256sum vendor/adminerevo/adminer-4.8.4.php | awk '{print $1}')"
-    eq "installed AdminerEvo matches pinned hash" "e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149" "$ACTUAL"
+if [ -f vendor/adminer/adminer-6.3.4.php ]; then
+    ACTUAL="$(sha256sum vendor/adminer/adminer-6.3.4.php | awk '{print $1}')"
+    eq "installed Adminer matches pinned hash" "97c850d110c9b3207ccdea5f83c6314f2e4faacff2607e9d9d143ac89a826b70" "$ACTUAL"
 fi
 
 echo

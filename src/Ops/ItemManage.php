@@ -65,6 +65,13 @@ abstract class ItemManage implements Operation
         foreach ($items as $item) {
             try {
                 Wp::run($config, $log, $path, [$kind, $wpAction, $item, '--quiet'], self::TIMEOUT);
+
+                // WP-CLI checks plugin checksums against wordpress.org. It has no
+                // verify-checksums command for themes, so only plugins are checked here.
+                if ($kind === 'plugin' && ($action === 'install' || $action === 'update')) {
+                    Wp::run($config, $log, $path, ['plugin', 'verify-checksums', $item], self::TIMEOUT);
+                }
+
                 $ok[] = $item;
                 $bulk->setOutcome($runId, $slug, $item, 'ok', null);
                 $log->info("{$kind} {$item}: {$action} ok");

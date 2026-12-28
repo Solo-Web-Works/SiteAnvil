@@ -10,19 +10,19 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Plugins\BasePlugin;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Support\Release;
 
 /**
- * Database plugin: show the database of each site and open it in AdminerEvo.
+ * Database plugin: show the database of each site and open it in Adminer.
  */
 final class Database extends BasePlugin
 {
-    public const ADMINER_VERSION = '4.8.4';
-    public const ADMINER_PATH = '/vendor/adminerevo/adminer-4.8.4.php';
-    public const ADMINER_SHA256 = 'e9a9bc2cc2ac46d6d92f008de9379d2b21a3764a5f8956ed68456e190814b149';
+    public const ADMINER_VERSION = Release::ADMINER_VERSION;
+    public const ADMINER_SHA256 = Release::ADMINER_SHA256;
 
     public static function adminerFile(): string
     {
-        return Config::root() . self::ADMINER_PATH;
+        return Config::root() . '/vendor/adminer/adminer-' . Release::ADMINER_VERSION . '.php';
     }
 
     public function webPage(array $sites, PDO $pdo): ?array
@@ -129,14 +129,14 @@ final class Database extends BasePlugin
 
         if (!$ok) {
             return [[
-                'AdminerEvo',
+                'Adminer',
                 'warn',
                 'not installed; run: sudo bash install/install.sh',
             ]];
         }
 
         return [[
-            'AdminerEvo',
+            'Adminer',
             $hashOk ? 'ok' : 'fail',
             $hashOk ? $file : 'checksum mismatch; run: sudo bash install/install.sh',
         ]];
@@ -201,7 +201,7 @@ final class Database extends BasePlugin
 
     private function adminerUrl(Config $config, string $slug): string
     {
-        // AdminerEvo auto-login needs the control-plane CSRF token, which the web page supplies.
+        // Adminer auto-login needs the control-plane CSRF token, which the web page supplies.
         return rtrim((string) $config->get('web.base_url'), '/') . '/databases';
     }
 
@@ -236,10 +236,10 @@ final class Database extends BasePlugin
         printf("DB host:     %s\n", $info['db_host']);
         printf("Tables:      %s\n", $info['available'] ? (string) $info['tables'] : 'not available');
         printf("Size:        %s\n", $info['available'] ? fmt_bytes($info['size_bytes']) : 'not available');
-        printf("AdminerEvo:  %s\n", $this->adminerUrl($config, (string) $site['slug']));
+        printf("Adminer:     %s\n", $this->adminerUrl($config, (string) $site['slug']));
 
         if (!is_file(self::adminerFile())) {
-            echo 'AdminerEvo is not installed. Run: sudo bash install/install.sh' . PHP_EOL;
+            echo 'Adminer is not installed. Run: sudo bash install/install.sh' . PHP_EOL;
         }
     }
 }

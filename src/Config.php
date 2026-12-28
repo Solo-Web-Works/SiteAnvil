@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SiteAnvil;
 
+use SiteAnvil\Support\Release;
+
 /**
  * Loads and reads the configuration file.
  *
@@ -31,9 +33,10 @@ final class Config
             'apache_mods' => '/etc/apache2/mods-enabled',
             'hosts' => '/etc/hosts',
             'wp_cli' => '/usr/local/bin/wp',
+            'wp_cli_sha256' => Release::WP_CLI_SHA256,
         ],
         'web' => [
-            'base_url' => 'http://siteanvil.test',
+            'base_url' => 'https://siteanvil.test',
         ],
         'owner' => [
             'user' => 'www-data',

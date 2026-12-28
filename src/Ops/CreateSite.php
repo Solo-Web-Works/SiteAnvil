@@ -87,6 +87,7 @@ final class CreateSite implements Operation
             Wp::chown($config, $log, $path);
 
             Wp::run($config, $log, $path, ['core', 'download', '--quiet'], self::WP_TIMEOUT);
+            Wp::run($config, $log, $path, ['core', 'verify-checksums'], self::WP_TIMEOUT);
             Wp::run($config, $log, $path, [
                 'config', 'create',
                 '--dbname=' . $dbName,
@@ -167,7 +168,10 @@ final class CreateSite implements Operation
 
         foreach ($plugins as $plugin) {
             try {
-                Wp::run($config, $log, $path, ['plugin', 'install', $plugin, '--activate', '--quiet'], self::WP_TIMEOUT);
+                // Download and verify the files before WordPress loads and activates the plugin.
+                Wp::run($config, $log, $path, ['plugin', 'install', $plugin, '--quiet'], self::WP_TIMEOUT);
+                Wp::run($config, $log, $path, ['plugin', 'verify-checksums', $plugin], self::WP_TIMEOUT);
+                Wp::run($config, $log, $path, ['plugin', 'activate', $plugin, '--quiet'], self::WP_TIMEOUT);
                 $ok[] = $plugin;
             } catch (\Throwable $e) {
                 $log->warn("Plugin {$plugin} did not install: " . $e->getMessage());
