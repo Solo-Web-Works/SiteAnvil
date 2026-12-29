@@ -134,13 +134,13 @@ say "Code copy"
 # or an unverified vendor tree. Remove stale files left by older installs.
 install -d -m 0750 "$APP_DIR/config" "$APP_DIR/vendor"
 rm -f "$APP_DIR/config/config.php"
-for item in bin src views public plugins sql etc systemd install; do
+for item in bin src views public plugins sql etc systemd install licenses; do
     if [[ -e "$SOURCE_DIR/$item" ]]; then
         rm -rf -- "${APP_DIR:?}/$item"
         cp -a -- "$SOURCE_DIR/$item" "$APP_DIR/$item"
     fi
 done
-for item in README.md CHANGELOG.md THIRD_PARTY_NOTICES.md; do
+for item in README.md CHANGELOG.md THIRD_PARTY_NOTICES.md SBOM.spdx.json; do
     if [[ -f "$SOURCE_DIR/$item" ]]; then
         install -m 0640 "$SOURCE_DIR/$item" "$APP_DIR/$item"
     else
@@ -154,7 +154,7 @@ shopt -s dotglob nullglob
 for existing in "$APP_DIR"/*; do
     name="${existing##*/}"
     case "$name" in
-        bin|src|views|public|plugins|sql|etc|systemd|install|config|vendor|README.md|CHANGELOG.md|THIRD_PARTY_NOTICES.md|RELEASE) ;;
+        bin|src|views|public|plugins|sql|etc|systemd|install|licenses|config|vendor|README.md|CHANGELOG.md|THIRD_PARTY_NOTICES.md|SBOM.spdx.json|RELEASE) ;;
         *) rm -rf -- "$existing" ;;
     esac
 done
@@ -165,20 +165,30 @@ find "$APP_DIR" -type f -exec chmod 0640 {} +
 chmod 0750 "$APP_DIR/bin/siteanvil"
 
 # Record the installed version and source commit. A dev checkout can be dirty;
-# release builds from a clean tag show dirty=no.
+# release builds from a clean tag show dirty=no. A release tarball has no .git,
+# so its RELEASE file supplies the commit, tag and dirty flag.
 RELEASE_VERSION="$(php -r 'require $argv[1] . "/src/Config.php"; echo SiteAnvil\Config::VERSION;' "$SOURCE_DIR")"
 RELEASE_COMMIT="unknown"
+RELEASE_TAG="none"
 RELEASE_DIRTY="unknown"
 if command -v git >/dev/null 2>&1 && git -C "$SOURCE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     RELEASE_COMMIT="$(git -C "$SOURCE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+    RELEASE_TAG="$(git -C "$SOURCE_DIR" describe --tags --exact-match HEAD 2>/dev/null || echo none)"
     if [[ -z "$(git -C "$SOURCE_DIR" status --porcelain 2>/dev/null)" ]]; then
         RELEASE_DIRTY="no"
     else
         RELEASE_DIRTY="yes"
     fi
+elif [[ -f "$SOURCE_DIR/RELEASE" ]]; then
+    RELEASE_COMMIT="$(sed -n 's/^commit=//p' "$SOURCE_DIR/RELEASE" | head -n 1)"
+    RELEASE_TAG="$(sed -n 's/^tag=//p' "$SOURCE_DIR/RELEASE" | head -n 1)"
+    RELEASE_DIRTY="$(sed -n 's/^dirty=//p' "$SOURCE_DIR/RELEASE" | head -n 1)"
+    [[ -n "$RELEASE_COMMIT" ]] || RELEASE_COMMIT="unknown"
+    [[ -n "$RELEASE_TAG" ]] || RELEASE_TAG="none"
+    [[ -n "$RELEASE_DIRTY" ]] || RELEASE_DIRTY="unknown"
 fi
-printf 'version=%s\ncommit=%s\ndirty=%s\ninstalled_at=%s\n' \
-    "$RELEASE_VERSION" "$RELEASE_COMMIT" "$RELEASE_DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+printf 'version=%s\ncommit=%s\ntag=%s\ndirty=%s\ninstalled_at=%s\n' \
+    "$RELEASE_VERSION" "$RELEASE_COMMIT" "$RELEASE_TAG" "$RELEASE_DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     > "$APP_DIR/RELEASE"
 chown root:www-data "$APP_DIR/RELEASE"
 chmod 0640 "$APP_DIR/RELEASE"

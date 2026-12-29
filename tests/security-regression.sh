@@ -5,7 +5,7 @@ set -uo pipefail
 
 T=/tmp/siteanvil-security
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+cd "$ROOT" || exit 1
 
 rm -rf "$T"
 mkdir -p "$T/run" "$T/data" "$T/www" "$T/logs/jobs" "$T/backups" "$T/apache" "$T/stub" "$T/php/8.5/fpm/pool.d"
@@ -107,7 +107,7 @@ eq "plugin with no row is off" "0" "$MISSING"
 DEDUP="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); $q=new SiteAnvil\JobQueue(SiteAnvil\Db::connect($c)); $a=$q->enqueue("ping", ["message"=>"dedup-check"]); $b=$q->enqueue("ping", ["message"=>"dedup-check"]); echo $a === $b ? "same" : "diff";' 2>/dev/null)"
 eq "duplicate pending job returns the same id" "same" "$DEDUP"
 $MD "DELETE FROM jobs WHERE type='ping' AND status='queued'"
-for i in $(seq 1 200); do
+for _ in $(seq 1 200); do
     $M "INSERT INTO siteanvil.jobs (type, payload, status) VALUES ('ping', '{}', 'queued')"
 done
 CAP="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); try { (new SiteAnvil\JobQueue(SiteAnvil\Db::connect($c)))->enqueue("ping", ["message"=>"cap-check"]); echo "queued"; } catch (RuntimeException $e) { echo $e->getMessage(); }' 2>/dev/null)"
@@ -259,7 +259,7 @@ DONE_BACKUPS="$($MD "SELECT COUNT(*) FROM backups WHERE instance_id=(SELECT id F
 NEED=$(( 20 - DONE_BACKUPS ))
 printf 'dummy\n' > "$T/backups/blog/dummy.tar.gz"
 printf 'dummy\n' > "$T/backups/blog/dummy.sql.gz"
-for i in $(seq 1 "$NEED"); do
+for _ in $(seq 1 "$NEED"); do
     $MD "INSERT INTO backups (instance_id, path, files_path, db_path, label, created_at) SELECT id, '$T/backups/blog', '$T/backups/blog/dummy.tar.gz', '$T/backups/blog/dummy.sql.gz', 'quota-dummy', NOW() FROM instances WHERE slug='blog'"
 done
 OUT="$(php bin/siteanvil backup blog 2>&1)"; RC=$?
@@ -311,6 +311,51 @@ if [ -f vendor/adminer/adminer-6.3.4.php ]; then
     ACTUAL="$(sha256sum vendor/adminer/adminer-6.3.4.php | awk '{print $1}')"
     eq "installed Adminer matches pinned hash" "97c850d110c9b3207ccdea5f83c6314f2e4faacff2607e9d9d143ac89a826b70" "$ACTUAL"
 fi
+
+# --- Release build gate: clean tagged tree, tarball and checksum manifest
+REL="$T/release-repo"
+RELOUT="$T/release-out"
+rm -rf "$REL" "$RELOUT"
+mkdir -p "$REL/src/Support" "$REL/install" "$REL/config"
+cp install/build-release.sh "$REL/install/build-release.sh"
+cp src/Config.php "$REL/src/Config.php"
+cp src/Support/Release.php "$REL/src/Support/Release.php"
+cp config/config.example.php "$REL/config/config.example.php"
+cp README.md "$REL/README.md"
+cp SBOM.spdx.json "$REL/SBOM.spdx.json"
+cp -a licenses "$REL/licenses"
+git -C "$REL" init -q
+git -C "$REL" add -A
+git -C "$REL" -c user.name=Test -c user.email=test@example.invalid commit -q -m init
+VERSION="$(php -r 'require "src/Support/Release.php"; require "src/Config.php"; echo SiteAnvil\Config::VERSION;')"
+OUT="$(bash "$REL/install/build-release.sh" --out "$RELOUT" 2>&1)"; RC=$?
+eq "release build refuses an untagged commit" "1" "$RC"
+has "untagged release error is clear" "no tag" "$OUT"
+git -C "$REL" tag v0.0.0
+OUT="$(bash "$REL/install/build-release.sh" --out "$RELOUT" 2>&1)"; RC=$?
+eq "release build refuses a tag that does not match Config::VERSION" "1" "$RC"
+has "tag mismatch error is clear" "does not match Config::VERSION" "$OUT"
+git -C "$REL" tag -d v0.0.0 >/dev/null
+git -C "$REL" tag "v$VERSION"
+OUT="$(bash "$REL/install/build-release.sh" --out "$RELOUT" 2>&1)"; RC=$?
+eq "release build exits 0 for a clean tagged commit" "0" "$RC"
+TARBALL="$RELOUT/siteanvil-$VERSION.tar.gz"
+[ -f "$TARBALL" ] && pass "release tarball exists" || fail "release tarball exists"
+[ -f "$RELOUT/SHA256SUMS" ] && pass "release checksum manifest exists" || fail "release checksum manifest exists"
+( cd "$RELOUT" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ) && pass "release checksum manifest verifies" || fail "release checksum manifest verifies"
+LIST="$(tar -tzf "$TARBALL" 2>/dev/null)"
+has "release tarball has the RELEASE record" "siteanvil-$VERSION/RELEASE" "$LIST"
+has "release tarball has the license folder" "siteanvil-$VERSION/licenses/WP-CLI-MIT.txt" "$LIST"
+has "release tarball has the SBOM" "siteanvil-$VERSION/SBOM.spdx.json" "$LIST"
+hasnt "release tarball has no .git folder" "/.git" "$LIST"
+hasnt "release tarball has no tests folder" "/tests/" "$LIST"
+RELEASE_TEXT="$(tar -xOzf "$TARBALL" "siteanvil-$VERSION/RELEASE" 2>/dev/null)"
+has "release record has the tag" "tag=v$VERSION" "$RELEASE_TEXT"
+has "release record says dirty=no" "dirty=no" "$RELEASE_TEXT"
+printf 'changed\n' >> "$REL/README.md"
+OUT="$(bash "$REL/install/build-release.sh" --out "$RELOUT" 2>&1)"; RC=$?
+eq "release build refuses a dirty tree" "1" "$RC"
+has "dirty release error is clear" "uncommitted changes" "$OUT"
 
 echo
 echo "passed $PASS, failed $FAIL"

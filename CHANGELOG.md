@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-29 — Fix: New site link in the layout
+
+Commit `3aa9a0b` replaced `views/layout.php` and dropped the **New site** link from the navigation. The dashboard only showed a create button when there were no sites. The link is back in the top bar and is visible on every signed-in page.
+
+| File | Change |
+|---|---|
+| `views/layout.php` | Adds a **New site** button to the top bar quick links, linking to `/sites/new`. |
+| `tests/web-security.sh` | Checks that the dashboard has the `/sites/new` link. |
+
+## 2026-12-29 — Security stage 6 (release build, CI checks, license texts and SBOM)
+
+This stage closes the remaining supply-chain release items from `notes/audit-results.md`: S3-04 (clean-tag release build, checksum manifest, version record, rollback docs), S3-05 (ShellCheck, license/SBOM check and a release artifact job in CI) and S3-06 (license texts, SPDX SBOM and supported versions). No new third-party runtime dependency was added. CI uses the pinned `actions/upload-artifact` action.
+
+### Added files
+
+| File | Change |
+|---|---|
+| `install/build-release.sh` | Builds `siteanvil-<version>.tar.gz` and `SHA256SUMS` from a clean tagged commit. Refuses a dirty tree, an untagged commit or a tag that does not match `Config::VERSION`; copies only runtime files; writes a `RELEASE` record; uses the commit time for a stable archive. |
+| `tests/license-check.php` | Checks third-party notices, license texts, font hashes, the SPDX SBOM, pinned versions and the release build script. |
+| `licenses/` | Full license texts for WP-CLI (MIT), Apache-2.0, GPL-2.0, and the Inter, Space Grotesk and Space Mono fonts (OFL 1.1). |
+| `SBOM.spdx.json` | SPDX 2.3 software bill of materials with packages, versions, licenses, sources and checksums. |
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `install/install.sh` | Copies `licenses/` and `SBOM.spdx.json`. Records the release tag in `/srv/siteanvil/RELEASE` and, for a release tarball with no `.git`, reads `commit`, `tag` and `dirty` from the release `RELEASE` file. |
+| `.github/workflows/ci.yml` | Adds ShellCheck, the license/SBOM check, and a `release` job for `v*` tags that builds the tarball and uploads it with `SHA256SUMS` (action pinned by full commit SHA). |
+| `THIRD_PARTY_NOTICES.md` | Links each license text, names the bundled font files, points to the SBOM and notes that WordPress and OS packages are not bundled or pinned. |
+| `README.md` | Documents release builds, checksum verification, install from a tarball, rollback, supported and tested versions, license checks, CI and the new layout entries. |
+| `tests/security-regression.sh` | Adds release build gate checks (untagged, tag mismatch, clean tag, tarball content, checksum, dirty tree) and fixes two ShellCheck warnings. |
+| `tests/web-security.sh` | Fixes one ShellCheck warning. |
+| `.gitignore` | Ignores `dist/`. |
+
+### Tests
+
+```bash
+php tests/unit-security.php
+php tests/license-check.php
+bash tests/security-regression.sh
+bash tests/web-security.sh
+```
+
 ## 2026-12-29 — Security stage 5 (route table, config cleanup, plugin manifest checks)
 
 This stage moves the Stage 4 maintainability work forward: R-01 (route and CSRF table), R-05/S3-08 (plugin manifest checks and cache notes) and part of R-07 (removed the unused `settings` table and `Db::server()`, aligned docs). The owner accepted the network bind risk (H-06/S-13) and the plugin/theme allowlist risk (S3-02); no `Require local` rule or allowlist was added. No new third-party dependency was added.

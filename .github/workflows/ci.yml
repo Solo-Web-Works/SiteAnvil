@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            php-cli php-mysql php-mbstring php-zip mariadb-server
+            php-cli php-mysql php-mbstring php-zip mariadb-server shellcheck
 
       - name: PHP syntax
         run: |
@@ -37,6 +37,14 @@ jobs:
           done
           echo "Shell syntax ok"
 
+      - name: ShellCheck
+        run: |
+          shellcheck -S warning install/install.sh install/build-release.sh tests/*.sh tests/fixtures/fake-wp
+          echo "ShellCheck ok"
+
+      - name: License and SBOM checks
+        run: php tests/license-check.php
+
       - name: Secret scan
         run: |
           if git grep -nE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}' -- .; then
@@ -53,3 +61,31 @@ jobs:
 
       - name: Web security tests
         run: bash tests/web-security.sh
+
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install PHP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends php-cli
+
+      - name: Build release
+        run: bash install/build-release.sh --out dist
+
+      - name: Upload release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: siteanvil-release
+          path: |
+            dist/siteanvil-*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error

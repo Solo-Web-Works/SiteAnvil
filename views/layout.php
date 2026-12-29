@@ -122,6 +122,7 @@ $current = static function (string $href, string $prefix = '') use ($path): stri
                     <a href="/databases"<?= $current('/databases') ?>>Databases</a>
                     <a href="/jobs"<?= $current('/jobs', '/jobs') ?>>Jobs</a>
                 </nav>
+                <a class="btn btn-small" href="/sites/new">New site</a>
                 <label class="theme">
                     <span class="theme-label">Theme</span>
                     <select data-theme-pick>

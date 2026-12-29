@@ -6,7 +6,7 @@ set -uo pipefail
 
 T=/tmp/siteanvil-websec
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+cd "$ROOT" || exit 1
 
 rm -rf "$T"
 mkdir -p "$T/run" "$T/data" "$T/www/alpha/logs" "$T/logs/jobs" "$T/backups" "$T/apache" "$T/stub" "$T/php/8.5/fpm/pool.d"
@@ -148,6 +148,7 @@ eq "dashboard status" "200" "$CODE"
 hasre "dashboard has no-store" '^cache-control: no-store' "$HDR"
 hasre "dashboard CSP has base-uri none" "base-uri 'none'" "$HDR"
 hasre "dashboard CSP has object-src none" "object-src 'none'" "$HDR"
+has "dashboard has a new site link" 'href="/sites/new"' "$BODY"
 
 # 3b. Site route names use the same bounds as Rules::slug.
 LONG_SLUG="$(printf 'a%.0s' $(seq 1 40))"

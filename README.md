@@ -69,6 +69,38 @@ The control-plane certificate is self-signed. Your browser shows a warning; acce
 
 The install script is safe to run again. Run it after every code change, because it copies the code to `/srv/siteanvil`.
 
+### Release builds and rollback
+
+Make a release from a clean git commit with a tag that matches `Config::VERSION` (for example `v0.12.0-m10`). The build refuses a dirty tree, an untagged commit or a tag that does not match the version. It copies only runtime files and writes a version record, a tarball and a SHA-256 manifest:
+
+```bash
+git tag v0.12.0-m10
+bash install/build-release.sh --out dist
+(cd dist && sha256sum -c SHA256SUMS)
+```
+
+The output is `dist/siteanvil-<version>.tar.gz` and `dist/SHA256SUMS`. The tarball has a top folder with the same name and includes `RELEASE` (version, commit, tag, dirty=no, commit time), the license texts and `SBOM.spdx.json`. It does not include `.git`, tests, notes, local config or a vendor folder. CI builds and stores the same files for each `v*` tag; it does not sign them.
+
+To install a release, extract the tarball and run the installer from its top folder:
+
+```bash
+tar -xzf siteanvil-0.12.0-m10.tar.gz
+cd siteanvil-0.12.0-m10
+sudo bash install/install.sh
+```
+
+The installer records `version`, `commit`, `tag` and `dirty` in `/srv/siteanvil/RELEASE`. When there is no `.git` folder, it copies these values from the release `RELEASE` file.
+
+To roll back the code, extract the previous release tarball and run its installer again. SQL migrations run only forward: the installer does not undo a migration. Restore a state backup from `/var/backups/siteanvil/state/` if a migration changed data that the old code cannot read.
+
+### Supported and tested versions
+
+- Control plane: PHP 8.1 or newer, with the `pdo_mysql` and `zip` extensions; `mbstring` is recommended.
+- New sites: PHP 8.5 by default; `sites.php_version` changes the default, and each site keeps its own PHP version.
+- Tested development environment: Ubuntu 26.04.1 LTS, PHP 8.5.4, Apache 2.4.66, MariaDB 11.8.6.
+- OS packages are not pinned. The installer installs the distribution versions of PHP extensions, PHP-FPM, Apache modules, MariaDB, `tar`, `gzip`, `openssl` and `curl` or `wget`.
+- Third-party tools and their license texts are listed in `THIRD_PARTY_NOTICES.md`, `licenses/` and `SBOM.spdx.json`. Run `php tests/license-check.php` to check them.
+
 ### Upgrade from WP Dev
 
 If the server ran the earlier name, WP Dev, run the installer once from the project folder. It stops the old worker and removes the old sudo rule, cron job, helper and `wpdev.test` vhost. It copies `/etc/wpdev/config.php`, the old logs and backups to the new paths, and copies the `wpdev` state database into `siteanvil`. The old database, `/srv/wpdev` and `/etc/wpdev` stay in place as a backup. The `/etc/hosts` lines for the sites get the new `# siteanvil:<slug>` marker. Check `https://siteanvil.test` after the upgrade. On a computer that uses this control plane from afar, replace `wpdev.test` with `siteanvil.test` in its hosts file.
@@ -276,11 +308,12 @@ php bin/siteanvil job:list
 Tracked tests need no root and no public network. They start a private MariaDB in `/tmp`:
 
 - `tests/unit-security.php` — unit checks for `Rules`, `SitePath`, `Redact`, `Hosts`, `Release` pins, session limits, the route table, config drift and plugin manifest checks.
+- `tests/license-check.php` — checks third-party notices, license texts, bundled font hashes, the SPDX SBOM and the release build script.
 - `tests/security-regression.sh` — CLI and worker flows: root login probe, path checks, queue, backup and plugin boundaries.
 - `tests/web-security.sh` — web checks with `php -S`: sign-in, headers, CSRF on POST routes, throttle, account change, Adminer gate and audit rows.
 - `sudo bash tests/root-isolation.sh` — optional host checks that need root.
 
-The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers.
+The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers. CI (`.github/workflows/ci.yml`) runs PHP syntax, shell syntax, ShellCheck, a secret scan, the license/SBOM check and the three suites. A `v*` tag also builds the release tarball and checksum manifest.
 
 ## Configuration
 
@@ -340,8 +373,11 @@ etc/apache/            vhost templates
 etc/php-fpm/           pool template
 systemd/               worker unit
 plugins/               control plane plugins (one folder each)
-tests/                 security unit and integration tests
+tests/                 security, license and integration tests
 install/install.sh     installer
+install/build-release.sh  clean-tag release build and checksum manifest
+licenses/              third-party license texts
+SBOM.spdx.json         SPDX software bill of materials
 CHANGELOG.md           file-by-file change log
 ```
 
@@ -373,16 +409,17 @@ CHANGELOG.md           file-by-file change log
 - WP-CLI is pinned to 3.0.1. Its SHA-256 is checked in `doctor` and before every WP-CLI run. The installer replaces a missing or mismatched binary with the pinned release. WordPress core and plugin downloads are checked with `wp core verify-checksums` and `wp plugin verify-checksums` before use. WP-CLI 3.0.1 has no theme checksum command, so theme files are not checksum-verified; review a theme before you install it.
 - Site vhosts use `AllowOverride None` with fixed WordPress rewrite rules. A site `.htaccess` cannot set handlers, `Options`, or redirects. Run `sudo /srv/siteanvil/bin/siteanvil site:vhost --all` after upgrading an existing install.
 - The control plane serves HTTPS with a local self-signed certificate, sends HSTS, and uses `Secure` cookies. HTTP redirects to HTTPS. The certificate is not signed by a public authority. Use it only on a local network or through a VPN.
-- The installer copies only runtime files (`bin`, `src`, `views`, `public`, `plugins`, `sql`, `etc`, `systemd`, `install`, docs and the config example). It removes stale dev files, old AdminerEvo files, and records the version and commit in `/srv/siteanvil/RELEASE`.
+- The installer copies only runtime files (`bin`, `src`, `views`, `public`, `plugins`, `sql`, `etc`, `systemd`, `install`, `licenses`, docs, the SBOM and the config example). It removes stale dev files and old AdminerEvo files, and records the version, commit, tag and dirty flag in `/srv/siteanvil/RELEASE`. Release tarballs come only from a clean tagged commit and include a SHA-256 manifest.
 - The PHP built-in server (local tests only) serves only known static files under `public/assets/` and `/favicon.ico`.
 - Do not expose `siteanvil.test` to the internet. It uses a self-signed certificate and one password, with no second factor.
 
 ## Tests
 
-Tracked tests do not need root or the public network. They start a private MariaDB in `/tmp`. `.github/workflows/ci.yml` runs the PHP syntax checks, shell syntax checks, a secret scan, and all three suites on each push and pull request.
+Tracked tests do not need root or the public network. They start a private MariaDB in `/tmp`. `.github/workflows/ci.yml` runs the PHP syntax checks, shell syntax checks, ShellCheck, a secret scan, the license and SBOM check, and all three suites on each push and pull request. A `v*` tag also builds and stores the release tarball with `SHA256SUMS`.
 
 ```bash
 php tests/unit-security.php
+php tests/license-check.php
 bash tests/security-regression.sh
 bash tests/web-security.sh
 sudo bash tests/root-isolation.sh   # optional, root-only host checks
