@@ -305,10 +305,12 @@ try {
             . "use SiteAnvil\\Config;\nuse SiteAnvil\\Plugins\\BasePlugin;\n"
             . "final class Boundary extends BasePlugin { public function doctorChecks(Config \$config): array { throw new \\RuntimeException('broken hook'); } }\n"
     );
+    \SiteAnvil\Plugins\PluginManager::reset();
     try {
         $rows = \SiteAnvil\Plugins\PluginManager::doctorChecks(new Config([]));
     } finally {
         removeTree($brokenDir);
+        \SiteAnvil\Plugins\PluginManager::reset();
     }
     $brokenRow = null;
     foreach ($rows as $row) {
@@ -317,6 +319,57 @@ try {
         }
     }
     check('broken plugin doctor hook becomes a warning row', is_array($brokenRow) && ($brokenRow[1] ?? '') === 'warn' && str_contains((string) ($brokenRow[2] ?? ''), 'broken hook'));
+
+    // A plugin folder with a bad manifest is reported by doctor.
+    $badDir = dirname(__DIR__) . '/plugins/zzbadmanifest';
+    removeTree($badDir);
+    mkdir($badDir, 0750, true);
+    file_put_contents($badDir . '/plugin.json', '{bad json');
+    \SiteAnvil\Plugins\PluginManager::reset();
+    try {
+        $rows = \SiteAnvil\Plugins\PluginManager::doctorChecks(new Config([]));
+    } finally {
+        removeTree($badDir);
+        \SiteAnvil\Plugins\PluginManager::reset();
+    }
+    $problemFound = false;
+    foreach ($rows as $row) {
+        if (($row[1] ?? '') === 'warn' && str_contains((string) ($row[2] ?? ''), 'zzbadmanifest')) {
+            $problemFound = true;
+        }
+    }
+    check('invalid plugin manifest is a doctor warning', $problemFound);
+
+    // Route table: every POST handler needs CSRF and a failure target, and every
+    // pattern is anchored. isPage() uses the page flag from the same table.
+    $routes = \SiteAnvil\Web\App::routeTable();
+    $badRoutes = [];
+    $postRouteCount = 0;
+
+    foreach ($routes as $route) {
+        if (!str_starts_with($route['pattern'], '#^') || !str_ends_with($route['pattern'], '$#')) {
+            $badRoutes[] = 'pattern ' . $route['pattern'];
+        }
+
+        if ($route['post'] === null) {
+            continue;
+        }
+
+        $postRouteCount++;
+
+        if (!$route['csrf']) {
+            $badRoutes[] = 'csrf ' . $route['post'];
+        }
+
+        if ($route['csrfFail'] === 'page' && $route['redirect'] === '' && $route['back'] === '') {
+            $badRoutes[] = 'target ' . $route['post'];
+        }
+    }
+
+    check('route table lists the POST handlers', $postRouteCount >= 12);
+    check('every POST route requires CSRF and has a failure target', $badRoutes === []);
+    check('unused settings table is dropped by a migration', is_file(dirname(__DIR__) . '/sql/012_drop_settings.sql'));
+    check('unused Db::server() is removed', !method_exists(\SiteAnvil\Db::class, 'server'));
 
     // Adminer pins come from Release.
     require_once dirname(__DIR__) . '/plugins/database/Database.php';

@@ -52,6 +52,85 @@ final class App
         }
     }
 
+    /**
+     * Route table for every app path.
+     *
+     * Each row has: pattern (anchored regex), get and post (handler method names,
+     * or null), redirect (path used when a request has no handler; {1}, {2} and
+     * so on are replaced with the regex groups), back (target for a failed CSRF
+     * check when it differs from redirect), auth (a signed-in user is needed),
+     * csrf (a POST needs a valid CSRF token), csrfFail (login, logout or page) and
+     * page (an anonymous user may return to this path after sign-in).
+     *
+     * tests/unit-security.php checks the table: every POST route needs CSRF and
+     * every route pattern is anchored.
+     *
+     * @return list<array{pattern: string, get: ?string, post: ?string, redirect: string, back: string, auth: bool, csrf: bool, csrfFail: string, page: bool}>
+     */
+    public static function routeTable(): array
+    {
+        $slug = '[a-z][a-z0-9-]{0,30}[a-z0-9]';
+        $plugin = '[a-z][a-z0-9-]{0,63}';
+        $action = '[a-z][a-z0-9-]{0,31}';
+
+        return [
+            ['pattern' => '#^/login$#', 'get' => 'loginForm', 'post' => 'loginPost',
+                'redirect' => '/', 'back' => '', 'auth' => false, 'csrf' => true, 'csrfFail' => 'login', 'page' => false],
+            ['pattern' => '#^/logout$#', 'get' => null, 'post' => 'logout',
+                'redirect' => '/', 'back' => '', 'auth' => false, 'csrf' => true, 'csrfFail' => 'logout', 'page' => false],
+            ['pattern' => '#^/$#', 'get' => 'dashboard', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => false],
+            ['pattern' => '#^/account/password$#', 'get' => null, 'post' => 'accountPassword',
+                'redirect' => '/account', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => '#^/account$#', 'get' => 'account', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => '#^/sites$#', 'get' => null, 'post' => 'siteCreate',
+                'redirect' => '/', 'back' => '/sites/new', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => '#^/sites/new$#', 'get' => 'siteNew', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => '#^/bulk$#', 'get' => 'bulkForm', 'post' => 'bulkSubmit',
+                'redirect' => '/bulk', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => true],
+            ['pattern' => '#^/bulk/(\\d+)\\.json$#', 'get' => 'bulkJson', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => false],
+            ['pattern' => '#^/versions$#', 'get' => 'versions', 'post' => 'versionsSubmit',
+                'redirect' => '/versions', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => true],
+            ['pattern' => '#^/versions\\.json$#', 'get' => 'versionsJson', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => false],
+            ['pattern' => '#^/databases$#', 'get' => 'databases', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => '#^/plugins$#', 'get' => 'plugins', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => "#^/plugins/({$plugin})/(enable|disable)$#", 'get' => null, 'post' => 'pluginToggle',
+                'redirect' => '/plugins', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/plugins/({$plugin})$#", 'get' => 'pluginShow', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => "#^/sites/({$slug})/plugin/({$plugin})/({$action})$#", 'get' => null, 'post' => 'sitePluginAction',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => '#^/bulk/(\\d+)$#', 'get' => 'bulkShow', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => "#^/sites/({$slug})/delete$#", 'get' => null, 'post' => 'siteDelete',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/sites/({$slug})/backup$#", 'get' => null, 'post' => 'siteBackup',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/sites/({$slug})/restore$#", 'get' => null, 'post' => 'siteRestore',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/sites/({$slug})/(start|stop)$#", 'get' => null, 'post' => 'siteState',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/sites/({$slug})/size$#", 'get' => null, 'post' => 'siteSize',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/sites/({$slug})/php$#", 'get' => null, 'post' => 'sitePhp',
+                'redirect' => '/sites/{1}', 'back' => '', 'auth' => true, 'csrf' => true, 'csrfFail' => 'page', 'page' => false],
+            ['pattern' => "#^/sites/({$slug})$#", 'get' => 'siteShow', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => '#^/jobs$#', 'get' => 'jobList', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+            ['pattern' => '#^/jobs/(\\d+)\\.json$#', 'get' => 'jobJson', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => false],
+            ['pattern' => '#^/jobs/(\\d+)$#', 'get' => 'jobShow', 'post' => null,
+                'redirect' => '', 'back' => '', 'auth' => true, 'csrf' => false, 'csrfFail' => '', 'page' => true],
+        ];
+    }
+
     private function dispatch(): void
     {
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
@@ -66,159 +145,96 @@ final class App
             return;
         }
 
-        if ($path === '/login') {
-            $method === 'POST' ? $this->loginPost() : $this->loginForm();
-            return;
-        }
+        foreach (self::routeTable() as $route) {
+            if (preg_match($route['pattern'], $path, $match) !== 1) {
+                continue;
+            }
 
-        if ($path === '/logout') {
-            $this->logout($method);
-            return;
-        }
+            if ($route['auth'] && $this->currentUserId() === null) {
+                if (str_ends_with($path, '.json')) {
+                    $this->json(['error' => 'unauthorized'], 401);
 
-        if ($this->currentUserId() === null) {
-            if (str_ends_with($path, '.json')) {
-                $this->json(['error' => 'unauthorized'], 401);
+                    return;
+                }
 
+                // Save only real pages. A missing file, such as /favicon.ico, must
+                // not become the page to open after sign-in.
+                if ($route['page']) {
+                    $this->session->set('intended', $path);
+                }
+
+                $this->redirect('/login');
                 return;
             }
 
-            // Save only real pages. A missing file, such as /favicon.ico, must
-            // not become the page to open after sign-in.
-            if ($this->isPage($path)) {
-                $this->session->set('intended', $path);
+            $args = [];
+
+            for ($i = 1; $i < count($match); $i++) {
+                $args[] = ctype_digit($match[$i]) ? (int) $match[$i] : $match[$i];
             }
 
-            $this->redirect('/login');
-            return;
-        }
+            if ($method === 'POST' && $route['post'] !== null) {
+                if ($route['csrf'] && !$this->session->checkCsrf($_POST['_token'] ?? null)) {
+                    $this->csrfFailed($route, $match);
+                    return;
+                }
 
-        if ($path === '/') {
-            $this->dashboard();
-            return;
-        }
+                $handler = $route['post'];
+                $this->$handler(...$args);
+                return;
+            }
 
-        if ($path === '/account/password') {
-            $method === 'POST' ? $this->accountPassword() : $this->redirect('/account');
-            return;
-        }
+            if ($route['get'] !== null) {
+                $handler = $route['get'];
+                $this->$handler(...$args);
+                return;
+            }
 
-        if ($path === '/account') {
-            $this->account();
-            return;
-        }
+            if ($route['redirect'] !== '') {
+                $this->redirect($this->routePath($route['redirect'], $match));
+                return;
+            }
 
-        if ($path === '/sites') {
-            $method === 'POST' ? $this->siteCreate() : $this->redirect('/');
-            return;
-        }
-
-        if ($path === '/sites/new') {
-            $this->siteNew();
-            return;
-        }
-
-        if ($path === '/bulk') {
-            $method === 'POST' ? $this->bulkSubmit() : $this->bulkForm();
-            return;
-        }
-
-        if (preg_match('#^/bulk/(\d+)\.json$#', $path, $m) === 1) {
-            $this->bulkJson((int) $m[1]);
-            return;
-        }
-
-        if ($path === '/versions') {
-            $method === 'POST' ? $this->versionsSubmit() : $this->versions();
-            return;
-        }
-
-        if ($path === '/versions.json') {
-            $this->versionsJson();
-            return;
-        }
-
-        if ($path === '/databases') {
-            $this->databases();
-            return;
-        }
-
-        if ($path === '/plugins') {
-            $this->plugins();
-            return;
-        }
-
-        if (preg_match('#^/plugins/([a-z][a-z0-9-]{0,63})/(enable|disable)$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->pluginToggle($m[1], $m[2] === 'enable') : $this->redirect('/plugins');
-            return;
-        }
-
-        if (preg_match('#^/plugins/([a-z][a-z0-9-]{0,63})$#', $path, $m) === 1) {
-            $this->pluginShow($m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/plugin/([a-z][a-z0-9-]{0,63})/([a-z][a-z0-9-]{0,31})$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->sitePluginAction($m[1], $m[2], $m[3]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/bulk/(\d+)$#', $path, $m) === 1) {
-            $this->bulkShow((int) $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/delete$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->siteDelete($m[1]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/backup$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->siteBackup($m[1]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/restore$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->siteRestore($m[1]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/(start|stop)$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->siteState($m[1], $m[2]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/size$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->siteSize($m[1]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/php$#', $path, $m) === 1) {
-            $method === 'POST' ? $this->sitePhp($m[1]) : $this->redirect('/sites/' . $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])$#', $path, $m) === 1) {
-            $this->siteShow($m[1]);
-            return;
-        }
-
-        if ($path === '/jobs') {
-            $this->jobList();
-            return;
-        }
-
-        if (preg_match('#^/jobs/(\d+)\.json$#', $path, $m) === 1) {
-            $this->jobJson((int) $m[1]);
-            return;
-        }
-
-        if (preg_match('#^/jobs/(\d+)$#', $path, $m) === 1) {
-            $this->jobShow((int) $m[1]);
-            return;
+            break;
         }
 
         $this->notFound();
+    }
+
+    /**
+     * @param array{redirect: string, back: string, csrfFail: string} $route
+     * @param array<int, string> $match
+     */
+    private function csrfFailed(array $route, array $match): void
+    {
+        if ($route['csrfFail'] === 'login') {
+            $this->loginForm('Your session expired. Try again.', 400);
+            return;
+        }
+
+        $this->session->flash('Your session expired. Try again.', 'error');
+
+        if ($route['csrfFail'] === 'logout') {
+            $this->redirect('/');
+            return;
+        }
+
+        $target = $route['back'] !== '' ? $route['back'] : $route['redirect'];
+        $this->redirect($this->routePath($target, $match));
+    }
+
+    /**
+     * Fill {1}, {2} and so on in a redirect target with regex match groups.
+     *
+     * @param array<int, string> $match
+     */
+    private function routePath(string $target, array $match): string
+    {
+        return (string) preg_replace_callback(
+            '/\{(\d+)\}/',
+            static fn (array $hit): string => $match[(int) $hit[1]] ?? '',
+            $target
+        );
     }
 
     private function securityHeaders(): void
@@ -272,17 +288,13 @@ final class App
     /** True for app pages that can be opened after sign-in. */
     private function isPage(string $path): bool
     {
-        return $path === '/jobs'
-            || $path === '/account'
-            || $path === '/sites/new'
-            || $path === '/bulk'
-            || $path === '/versions'
-            || $path === '/databases'
-            || $path === '/plugins'
-            || preg_match('#^/sites/[a-z][a-z0-9-]{0,30}[a-z0-9]$#', $path) === 1
-            || preg_match('#^/plugins/[a-z][a-z0-9-]{0,63}$#', $path) === 1
-            || preg_match('#^/jobs/\d+$#', $path) === 1
-            || preg_match('#^/bulk/\d+$#', $path) === 1;
+        foreach (self::routeTable() as $route) {
+            if ($route['page'] && preg_match($route['pattern'], $path) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /* ---------------------------------------------------------------- login */
@@ -305,11 +317,6 @@ final class App
 
     private function loginPost(): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->loginForm('Your session expired. Try again.', 400);
-            return;
-        }
-
         $username = trim((string) ($_POST['username'] ?? ''));
         $password = (string) ($_POST['password'] ?? '');
         $lock = $this->loginLock($username, 'login');
@@ -444,19 +451,8 @@ final class App
         return 'Too many tries. Wait about ' . (int) ceil((self::LOGIN_LOCK_SECONDS - $elapsed) / 60) . ' minute(s).';
     }
 
-    private function logout(string $method): void
+    private function logout(): void
     {
-        if ($method !== 'POST') {
-            $this->redirect('/');
-            return;
-        }
-
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/');
-            return;
-        }
-
         Audit::record($this->pdo, 'auth.logout', $this->session->userName() ?? 'anonymous', 'ok', 'signed out');
         $this->session->logout();
         header('Location: /login', true, 303);
@@ -512,12 +508,6 @@ final class App
 
     private function accountPassword(): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/account');
-            return;
-        }
-
         $id = $this->currentUserId();
         $user = $id === null ? null : (new Users($this->pdo))->findById($id);
 
@@ -663,12 +653,6 @@ final class App
 
     private function siteCreate(): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/new');
-            return;
-        }
-
         $values = [
             'slug' => trim((string) ($_POST['slug'] ?? '')),
             'admin_user' => trim((string) ($_POST['admin_user'] ?? 'admin')),
@@ -831,13 +815,9 @@ final class App
         ]);
     }
 
-    private function pluginToggle(string $id, bool $enable): void
+    private function pluginToggle(string $id, string $action): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/plugins');
-            return;
-        }
+        $enable = $action === 'enable';
 
         if (!isset(PluginManager::manifests()[$id])) {
             $this->session->flash("Plugin '{$id}' does not exist.", 'error');
@@ -890,12 +870,6 @@ final class App
 
     private function sitePluginAction(string $slug, string $pluginId, string $action): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -929,12 +903,6 @@ final class App
 
     private function sitePhp(string $slug): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -975,12 +943,6 @@ final class App
 
     private function siteState(string $slug, string $action): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -1021,12 +983,6 @@ final class App
 
     private function siteSize(string $slug): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -1043,12 +999,6 @@ final class App
 
     private function siteDelete(string $slug): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -1078,12 +1028,6 @@ final class App
 
     private function siteBackup(string $slug): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -1100,12 +1044,6 @@ final class App
 
     private function siteRestore(string $slug): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/sites/' . $slug);
-            return;
-        }
-
         $site = (new Instances($this->pdo))->find($slug);
 
         if ($site === null) {
@@ -1192,12 +1130,6 @@ final class App
 
     private function bulkSubmit(): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/bulk');
-            return;
-        }
-
         $values = [
             'kind' => trim((string) ($_POST['kind'] ?? 'plugin')),
             'action' => trim((string) ($_POST['action'] ?? '')),
@@ -1410,12 +1342,6 @@ final class App
 
     private function versionsSubmit(): void
     {
-        if (!$this->session->checkCsrf($_POST['_token'] ?? null)) {
-            $this->session->flash('Your session expired. Try again.', 'error');
-            $this->redirect('/versions');
-            return;
-        }
-
         $selected = array_values(array_filter((array) ($_POST['sites'] ?? []), 'is_string'));
 
         if ($selected === []) {

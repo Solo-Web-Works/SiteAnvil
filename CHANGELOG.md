@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-29 — Security stage 5 (route table, config cleanup, plugin manifest checks)
+
+This stage moves the Stage 4 maintainability work forward: R-01 (route and CSRF table), R-05/S3-08 (plugin manifest checks and cache notes) and part of R-07 (removed the unused `settings` table and `Db::server()`, aligned docs). The owner accepted the network bind risk (H-06/S-13) and the plugin/theme allowlist risk (S3-02); no `Require local` rule or allowlist was added. No new third-party dependency was added.
+
+### Added files
+
+| File | Change |
+|---|---|
+| `sql/012_drop_settings.sql` | Drops the unused `settings` table. Configuration lives only in the config file. |
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `src/Web/App.php` | Adds `App::routeTable()` with one row per path. `dispatch()` enforces login, CSRF and redirects in one place. Handlers no longer repeat CSRF checks (14 copies removed). `isPage()` uses the table. |
+| `src/Plugins/PluginManager.php` | Adds `problems()` (missing or invalid plugin manifest) and `reset()` to clear the process cache. `doctor` warns for a skipped plugin folder. Documents the per-process cache and default-off rule. |
+| `src/Db.php` | Removes the unused `Db::server()` method. |
+| `tests/unit-security.php` | Adds checks for the route table (every POST route needs CSRF and a failure target, every pattern is anchored), an invalid plugin manifest warning, migration `012` and removal of `Db::server()`. |
+| `tests/security-regression.sh` | Fixes the `eqq` typo to `eq`, so three checks run instead of failing silently. |
+| `tests/web-security.sh` | Adds checks that site backup, site delete and version scan POSTs without CSRF queue no job. |
+| `README.md` | Documents the route table, plugin manifest checks and cache rule, config defaults source, dropped `settings` table, current PHP version support and tracked tests. |
+
+### Tests
+
+```bash
+php tests/unit-security.php
+bash tests/security-regression.sh
+bash tests/web-security.sh
+```
+
 ## 2026-12-29 — Security stage 4 (root login probe, Adminer follow-up gate, plugin hook isolation, route name bounds)
 
 This stage closes the remaining small security gaps from `notes/audit-results.md` and starts the Stage 4 maintainability fixes: M-04/U-09 (live MariaDB root login test), N-10 (Adminer follow-up gate), plugin hook failure boundaries and R-08 (route name bounds). No new third-party dependency was added.

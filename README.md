@@ -257,7 +257,7 @@ sudo /srv/siteanvil/bin/siteanvil theme install blog twentytwentyfour
 sudo /srv/siteanvil/bin/siteanvil versions --all
 ```
 
-After an update from an older version, run `sudo bash install/install.sh` again. It applies the new SQL migration (`004_versions.sql`) and restarts the worker.
+After an update from an older version, run `sudo bash install/install.sh` again. It applies new SQL migrations from `sql/` and restarts the worker.
 
 A create, delete, backup, restore or plugin/theme action needs the worker. It runs as a service, so this works by itself. If the service is off, start it: `sudo systemctl start siteanvil-worker`.
 
@@ -273,22 +273,18 @@ php bin/siteanvil worker --once
 php bin/siteanvil job:list
 ```
 
-Eight throwaway tests need no root and no network:
+Tracked tests need no root and no public network. They start a private MariaDB in `/tmp`:
 
-- `.tmp/test-m1.sh` — site create and delete with a private MariaDB, a fake `wp` and stub Apache commands.
-- `.tmp/test-m2.sh` — the web UI with a private MariaDB and `php -S`. It covers login guards, CSRF, the new-site form, job JSON polling, the site page, delete options, the backup and restore forms, the bulk pages (plugins, themes and start/stop sites), the account password form, the theme markup and the 404 pages.
-- `.tmp/test-m3.sh` — backup, restore in place, restore as a new site and pruning against a private MariaDB and the fake `wp`.
-- `.tmp/test-m4.sh` — bulk plugin and theme runs: one job per site across three sites, per-item ok and error rows, a partial failure, the CLI commands, bad input and bad job payloads. It also checks the version scan: stored installed and latest versions, update flags, the wordpress.org cache, the state compare, the updates filter and the `versions` CLI.
-- `.tmp/test-m5.sh` — site start and stop (one site and `--all`), PHP-FPM pool files and vhost handlers, wrong PHP version rolled back, size measurement, the 20-item limit, per-site PHP settings, and the state database backup with pruning.
-- `.tmp/test-m8.sh` — the plugin system and the SSL plugin: plugin list, enable/disable, certificate files, HTTPS vhost block, keep on start and `site:vhost`, disable on a running and a stopped site, renew, refused payloads, plugin-off blocking and cert cleanup on delete.
-- `.tmp/test-m9.sh` — the Core updates plugin: core list and show, check with an update and without one, update with `wp core update` and `wp core update-db`, stopped sites, failed update keeps the old state, refused payloads, plugin-off blocking and row cleanup on delete.
-- `.tmp/test-m10.sh` — the Databases plugin: database list and show, table count, the `/databases` page and its navigation link, the Adminer file check, the Adminer wrapper (login gate, unknown site, first-hit sign-in, the site database tables, the stylesheet, plugin-off blocking) and the CLI. (This test still expects AdminerEvo and the old paths; use the tracked tests below.)
+- `tests/unit-security.php` — unit checks for `Rules`, `SitePath`, `Redact`, `Hosts`, `Release` pins, session limits, the route table, config drift and plugin manifest checks.
+- `tests/security-regression.sh` — CLI and worker flows: root login probe, path checks, queue, backup and plugin boundaries.
+- `tests/web-security.sh` — web checks with `php -S`: sign-in, headers, CSRF on POST routes, throttle, account change, Adminer gate and audit rows.
+- `sudo bash tests/root-isolation.sh` — optional host checks that need root.
 
 The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers.
 
 ## Configuration
 
-`config/config.example.php` has the defaults. The real file is `/etc/siteanvil/config.php` (written by install) or `config/config.php` (local, git-ignored). An env var `SITEANVIL_CONFIG` can point to another file.
+`src/Config.php` `DEFAULTS` has the defaults. `config/config.example.php` mirrors the same keys, and `tests/unit-security.php` fails if they drift. The real file is `/etc/siteanvil/config.php` (written by install) or `config/config.php` (local, git-ignored). An env var `SITEANVIL_CONFIG` can point to another file. The unused `settings` table is dropped by migration `012_drop_settings.sql`; configuration lives only in the config file.
 
 | Key | Meaning | Default |
 |---|---|---|
@@ -325,7 +321,7 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 - The web app never gets root. It writes a job. The root worker runs it.
 - The web app never gets root and there is no sudo helper. The root worker takes jobs from the database and checks the operation allowlist.
 - Each site runs as its own Linux user. The control plane user `www-data` is in the site group only for Apache access and backups.
-- PHP 8.5 only in v1, but `php_version` is stored per site.
+- The control plane needs PHP 8.1 or newer; `doctor` checks this. New sites default to PHP 8.5, and `php_version` is stored per site.
 - Sites use `<slug>.test` and one `/etc/hosts` line each.
 - One admin login, stored in the state database.
 - Backups in `/var/backups/siteanvil`, kept 7 days.
@@ -359,7 +355,7 @@ CHANGELOG.md           file-by-file change log
 - The WordPress admin password is generated and is not written to the job log or job result. Set one with WP-CLI as the site user.
 - Site database passwords are in the state database and in `wp-config.php`, not in `.siteanvil.json`. Secrets are removed from logged commands, errors and job results.
 - Job logs and the worker log are `root:www-data` mode `0640` in a `0750` folder. Backups and state backups are root-only (`0700`). State backup temp files are created inside the root-only backup folder.
-- Every POST needs a session with a CSRF token; the session uses strict mode, the cookie is `HttpOnly` and `SameSite=Lax`, and the CSRF token rotates at sign-in. Responses block framing, inline script, base changes and objects, and carry `Cache-Control: no-store`.
+- Every POST needs a session with a CSRF token; the session uses strict mode, the cookie is `HttpOnly` and `SameSite=Lax`, and the CSRF token rotates at sign-in. Responses block framing, inline script, base changes and objects, and carry `Cache-Control: no-store`. `App::routeTable()` is the one route list: it sets the login, CSRF and post-login return rules. A unit test fails if a new POST route skips CSRF.
 - Sign-in and account-password checks are rate limited per user name and IP in `login_attempts` (5 failures in 5 minutes). Unknown user names still run a dummy password check.
 - The job queue has 200 queued jobs overall and 10 pending jobs per site. An identical pending job returns the existing job id instead of adding a new row. When the worker starts, jobs left in `running` by an earlier worker become errors with a clear message.
 - A backup stops when the site already has `backups.max_per_site` rows or when free disk space is under `backups.min_free_mb`. A version scan makes at most 20 wordpress.org lookups; later items keep their cached version.
@@ -373,7 +369,7 @@ CHANGELOG.md           file-by-file change log
 - A backup holds the site files, including `wp-config.php` with its database password. `/var/backups/siteanvil` is root-only. Do not copy backups to a shared place as they are.
 - Restore checks archive member paths, rejects links and special files, extracts with `--no-same-owner --no-same-permissions`, then checks the tree for symlinks. Backup prune refuses paths outside `backups/<slug>`.
 - Adminer 6.3.4 runs as the site user with the site database login. It opens only after a SiteAnvil sign-in, only while the Databases plugin is on, and only through a POST from the Databases page with a CSRF token. Auto-login sets a mark in the Adminer session; Adminer follow-up requests need that mark, and `?username=` alone is refused. Asset requests use an allowlist. The file is verified by SHA-256 on every install, on every wrapper request, and in `doctor`.
-- A broken plugin hook (site panel, web page, vhost data or doctor check) is logged as a warning and skipped. It does not stop the rest of the page, the vhost build or the doctor run.
+- A broken plugin hook (site panel, web page, vhost data or doctor check) is logged as a warning and skipped. It does not stop the rest of the page, the vhost build or the doctor run. Plugin manifests and classes are read once per process; restart the worker after a plugin change. A plugin folder with no `plugins` row is off until you turn it on. `doctor` warns about a missing or invalid `plugin.json`.
 - WP-CLI is pinned to 3.0.1. Its SHA-256 is checked in `doctor` and before every WP-CLI run. The installer replaces a missing or mismatched binary with the pinned release. WordPress core and plugin downloads are checked with `wp core verify-checksums` and `wp plugin verify-checksums` before use. WP-CLI 3.0.1 has no theme checksum command, so theme files are not checksum-verified; review a theme before you install it.
 - Site vhosts use `AllowOverride None` with fixed WordPress rewrite rules. A site `.htaccess` cannot set handlers, `Options`, or redirects. Run `sudo /srv/siteanvil/bin/siteanvil site:vhost --all` after upgrading an existing install.
 - The control plane serves HTTPS with a local self-signed certificate, sends HSTS, and uses `Secure` cookies. HTTP redirects to HTTPS. The certificate is not signed by a public authority. Use it only on a local network or through a VPN.

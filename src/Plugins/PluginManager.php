@@ -14,6 +14,10 @@ use SiteAnvil\Support\Logger;
  * Each plugin folder holds a plugin.json manifest and one PHP class:
  *   plugins/<id>/plugin.json
  *   plugins/<id>/<Class>.php   (namespace SiteAnvil\Plugins\<Id>)
+ *
+ * A folder with no row in the plugins table is off until an admin turns it on.
+ * Manifests and plugin instances are cached for the life of the process. Restart
+ * the worker after a plugin change, or call reset() in a long-lived process.
  */
 final class PluginManager
 {
@@ -72,6 +76,65 @@ final class PluginManager
         ksort($out);
 
         return self::$manifests = $out;
+    }
+
+    /** Clear the in-process manifest and plugin cache after a plugin change. */
+    public static function reset(): void
+    {
+        self::$manifests = null;
+        self::$instances = [];
+    }
+
+    /**
+     * Folder names in plugins/ that have a missing or invalid manifest and are
+     * therefore skipped by manifests().
+     *
+     * @return list<string>
+     */
+    public static function problems(): array
+    {
+        $out = [];
+        $manifests = self::manifests();
+
+        foreach (glob(self::dir() . '/*', GLOB_ONLYDIR) ?: [] as $folder) {
+            $name = basename($folder);
+
+            if (isset($manifests[$name])) {
+                continue;
+            }
+
+            $file = $folder . '/plugin.json';
+
+            if (!is_file($file)) {
+                $out[] = "{$name}: plugin.json is missing";
+                continue;
+            }
+
+            $raw = @file_get_contents($file);
+            $data = is_string($raw) ? json_decode($raw, true) : null;
+
+            if (!is_array($data)) {
+                $out[] = "{$name}: plugin.json is not valid JSON";
+                continue;
+            }
+
+            $id = strtolower(trim((string) ($data['id'] ?? '')));
+            $class = ltrim((string) ($data['class'] ?? ''), '\\');
+
+            if (!preg_match('/^[a-z][a-z0-9-]{0,63}$/', $id) || $name !== $id) {
+                $out[] = "{$name}: plugin id does not match the folder name";
+                continue;
+            }
+
+            if ($class === '') {
+                $out[] = "{$name}: class is missing";
+                continue;
+            }
+
+            $out[] = "{$name}: manifest was skipped";
+        }
+
+        return $out;
     }
 
     public static function get(string $id): ?PluginInterface
@@ -324,6 +387,10 @@ final class PluginManager
             $rows[] = ['plugins', 'fail', "folder missing: {$dir}"];
         } else {
             $rows[] = ['plugins', 'ok', $manifests === [] ? 'none found' : implode(', ', array_keys($manifests))];
+        }
+
+        foreach (self::problems() as $problem) {
+            $rows[] = ['plugins', 'warn', $problem];
         }
 
         foreach ($manifests as $id => $manifest) {

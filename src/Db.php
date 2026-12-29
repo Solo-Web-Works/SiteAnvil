@@ -73,19 +73,6 @@ final class Db
         }
     }
 
-    public static function server(Config $config): PDO
-    {
-        $socket = (string) $config->get('db.socket');
-        $dsn = "mysql:unix_socket={$socket};charset=utf8mb4";
-
-        return new PDO(
-            $dsn,
-            (string) $config->get('db.user'),
-            (string) $config->get('db.pass'),
-            self::options()
-        );
-    }
-
     /** @return array<int, mixed> */
     private static function options(): array
     {

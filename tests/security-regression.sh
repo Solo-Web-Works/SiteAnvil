@@ -272,10 +272,10 @@ $MD "DELETE FROM audit_log"
 php bin/siteanvil user:create audituser --password=audit-pass-12345 > "$T/audit-user.out" 2>&1
 eq "user:create writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.create' AND target='audituser' AND actor='cli'")"
 php bin/siteanvil user:passwd audituser --password=audit-pass-67890 > "$T/audit-passwd.out" 2>&1
-eqq "user:passwd writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.password' AND target='audituser'")"
-eqq "user:passwd increases session_version" "1" "$($MD "SELECT session_version FROM users WHERE username='audituser'")"
+eq "user:passwd writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.password' AND target='audituser'")"
+eq "user:passwd increases session_version" "1" "$($MD "SELECT session_version FROM users WHERE username='audituser'")"
 OUT="$(php bin/siteanvil backup blog 2>&1)"; RC=$?
-eqq "backup works again after quota rows are removed" "0" "$RC"
+eq "backup works again after quota rows are removed" "0" "$RC"
 eq "worker writes job result audit rows" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='job.ok' AND actor='worker'")"
 eq "job enqueue writes audit rows" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='job.enqueue'")"
 

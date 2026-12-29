@@ -186,6 +186,19 @@ eq "no beta job was queued" "0" "$($MD "SELECT COUNT(*) FROM jobs WHERE type='cr
 req "$JAR" -X POST "$BASE/sites" --data-urlencode "_token=$TOKEN" --data "slug=beta&admin_user=admin&php_version=8.5"
 eq "site create with CSRF redirects" "303" "$CODE"
 
+# 5b. Other POST routes also need a CSRF token and queue nothing without it.
+req "$JAR" -X POST "$BASE/sites/alpha/backup"
+eq "site backup without CSRF redirects" "303" "$CODE"
+eq "site backup without CSRF target" "/sites/alpha" "$LOCATION"
+eq "no backup job was queued" "0" "$($MD "SELECT COUNT(*) FROM jobs WHERE type='backup_site'")"
+req "$JAR" -X POST "$BASE/sites/alpha/delete" --data "confirm=yes"
+eq "site delete without CSRF redirects" "303" "$CODE"
+eq "site delete without CSRF target" "/sites/alpha" "$LOCATION"
+eq "no delete job was queued" "0" "$($MD "SELECT COUNT(*) FROM jobs WHERE type='delete_site'")"
+req "$JAR" -X POST "$BASE/versions"
+eq "versions scan without CSRF redirects" "303" "$CODE"
+eq "versions scan without CSRF target" "/versions" "$LOCATION"
+
 # 6. Account password change is queued, signed and applied by the worker.
 req "$JAR" "$BASE/account"
 TOKEN="$(token)"
@@ -205,7 +218,7 @@ eq "old session redirects to login" "/login" "$LOCATION"
 eq "audit trail records the password change" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.password_change'")"
 PW_JOB="$($MD "SELECT id FROM jobs WHERE type='set_password' ORDER BY id DESC LIMIT 1")"
 PW_LOG="$T/logs/jobs/$PW_JOB.log"
-hasnt "password hash is not in the set_password job log" "changed-pass-67890" "$(cat "$PW_LOG" 2>/dev/null)"
+hasnt "password hash is not in the set_password job log" "changed-pass-67890" "$PW_LOG"
 rm -f "$T/cookies4.txt"
 req "$T/cookies4.txt" "$BASE/login"
 TOKEN4="$(token)"
