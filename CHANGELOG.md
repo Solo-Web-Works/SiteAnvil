@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-29 — Fix: Adminer database import limit
+
+Adminer runs in the control plane. The control-plane vhost limited every request body to 64 KB (`LimitRequestBody 65536`), so database imports through Adminer failed even after changing `php.ini`. Adminer also runs on `mod_php` and reads `/etc/php/<version>/apache2/php.ini`, not the PHP-FPM file. Managed sites use their own PHP-FPM pools, where `php_admin_value` overrides `php.ini`; change those values on the site page or with `siteanvil site:php`.
+
+| File | Change |
+|---|---|
+| `etc/apache/siteanvil.test.conf` | Adds a `/srv/siteanvil/public/adminer` directory block with `LimitRequestBody 536870912` (512 MB). Other control-plane requests keep `LimitRequestBody 65536`. |
+| `tests/unit-security.php` | Checks the 64 KB default limit and the separate Adminer upload limit. |
+| `README.md` | Documents the Adminer upload limit, the control-plane `mod_php` config file and the per-site PHP-FPM override. |
+
 ## 2026-12-29 — Fix: New site link in the layout
 
 Commit `3aa9a0b` replaced `views/layout.php` and dropped the **New site** link from the navigation. The dashboard only showed a create button when there were no sites. The link is back in the top bar and is visible on every signed-in page.

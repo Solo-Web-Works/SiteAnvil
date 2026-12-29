@@ -216,6 +216,7 @@ The third plugin is **Databases**. It shows the database of each site: name, dat
 
 - Page: `/databases`, in the top navigation. The plugin also has the page at `/plugins/database`.
 - Adminer 6.3.4 is one PHP file: `/srv/siteanvil/vendor/adminer/adminer-6.3.4.php`. `install/install.sh` downloads it and checks its SHA-256 sum. The old AdminerEvo folder is removed.
+- The control plane runs on `mod_php`, so Adminer uses `/etc/php/<version>/apache2/php.ini`. The vhost allows request bodies up to 512 MB for `/adminer/` imports and keeps the 64 KB limit for all other control-plane POSTs. Restart Apache after a `php.ini` change. Managed sites use their PHP-FPM pools, where `php_admin_value` overrides `php.ini`; change those values on the site page or with `siteanvil site:php`.
 - The wrapper at `/adminer/` needs a SiteAnvil login. Opening a site database needs a POST from the Databases page with the control-plane CSRF token. Auto-login sets a mark in the Adminer session; Adminer follow-up pages need that mark. A GET with `?site=` or `?username=` and no Adminer session is refused. The wrapper checks that the SiteAnvil user still exists and that the Adminer file matches the pinned SHA-256 before Adminer starts.
 - Adminer 6.3.4 includes the fix for the pre-auth PostgreSQL RCE (GHSA-ppcf-545x-q33p). AdminerEvo 4.8.4 was the last release of the old fork and has no future fixes.
 - The page and the wrapper work only while the Databases plugin is on. Turn it off in **Plugins** or with `siteanvil plugin:disable database`.
@@ -396,7 +397,7 @@ CHANGELOG.md           file-by-file change log
 - The job queue has 200 queued jobs overall and 10 pending jobs per site. An identical pending job returns the existing job id instead of adding a new row. When the worker starts, jobs left in `running` by an earlier worker become errors with a clear message.
 - A backup stops when the site already has `backups.max_per_site` rows or when free disk space is under `backups.min_free_mb`. A version scan makes at most 20 wordpress.org lookups; later items keep their cached version.
 - Account password changes become a signed `set_password` job. The web login cannot write `users.password_hash`. Use the new password after the worker runs. Sessions that are already open stay open, so sign out on a shared computer.
-- Every POST request is limited to 64 KB at Apache and in PHP. Larger requests get a 413 error.
+- Every control-plane POST request except `/adminer/` imports is limited to 64 KB at Apache and in PHP. Larger requests get a 413 error. `/adminer/` allows request bodies up to 512 MB for database imports; PHP still applies the `upload_max_filesize` and `post_max_size` values in `/etc/php/<version>/apache2/php.ini`.
 - Site route names use the same bounds as `Rules::slug`: 2 to 32 characters, start with a letter, and end with a letter or digit. Other names return 404.
 - SSL certificates are self-signed and stored in `/etc/siteanvil/ssl` (root-only). They protect nothing against a hostile network. Do not treat them as production HTTPS.
 - Site logs shown on the site page come from `<site>/logs/` only, up to the last 80 lines. `LogTail` and `SitePath` reject symlinked log paths, and the vhost refuses dotfiles and the logs folder.
