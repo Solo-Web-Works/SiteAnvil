@@ -158,7 +158,7 @@ final class App
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/plugin/([a-z][a-z0-9-]{0,63})/([a-z][a-z0-9-]{0,31})$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/plugin/([a-z][a-z0-9-]{0,63})/([a-z][a-z0-9-]{0,31})$#', $path, $m) === 1) {
             $method === 'POST' ? $this->sitePluginAction($m[1], $m[2], $m[3]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
@@ -168,37 +168,37 @@ final class App
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/delete$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/delete$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteDelete($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/backup$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/backup$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteBackup($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/restore$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/restore$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteRestore($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/(start|stop)$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/(start|stop)$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteState($m[1], $m[2]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/size$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/size$#', $path, $m) === 1) {
             $method === 'POST' ? $this->siteSize($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})/php$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])/php$#', $path, $m) === 1) {
             $method === 'POST' ? $this->sitePhp($m[1]) : $this->redirect('/sites/' . $m[1]);
             return;
         }
 
-        if (preg_match('#^/sites/([a-z0-9-]{1,64})$#', $path, $m) === 1) {
+        if (preg_match('#^/sites/([a-z][a-z0-9-]{0,30}[a-z0-9])$#', $path, $m) === 1) {
             $this->siteShow($m[1]);
             return;
         }
@@ -279,7 +279,7 @@ final class App
             || $path === '/versions'
             || $path === '/databases'
             || $path === '/plugins'
-            || preg_match('#^/sites/[a-z0-9-]{1,64}$#', $path) === 1
+            || preg_match('#^/sites/[a-z][a-z0-9-]{0,30}[a-z0-9]$#', $path) === 1
             || preg_match('#^/plugins/[a-z][a-z0-9-]{0,63}$#', $path) === 1
             || preg_match('#^/jobs/\d+$#', $path) === 1
             || preg_match('#^/bulk/\d+$#', $path) === 1;
@@ -795,7 +795,14 @@ final class App
             return;
         }
 
-        $page = $plugin->webPage((new Instances($this->pdo))->all(), $this->pdo);
+        try {
+            $page = $plugin->webPage((new Instances($this->pdo))->all(), $this->pdo);
+        } catch (\Throwable $e) {
+            error_log('siteanvil: plugin database page failed: ' . $e->getMessage());
+            $this->session->flash("Plugin 'database' page failed to load.", 'error');
+            $this->redirect('/plugins');
+            return;
+        }
 
         if ($page === null) {
             $this->notFound();
@@ -861,7 +868,15 @@ final class App
         }
 
         $sites = (new Instances($this->pdo))->all();
-        $page = $plugin->webPage($sites, $this->pdo);
+
+        try {
+            $page = $plugin->webPage($sites, $this->pdo);
+        } catch (\Throwable $e) {
+            error_log("siteanvil: plugin {$id} page failed: " . $e->getMessage());
+            $this->session->flash("Plugin '{$id}' page failed to load.", 'error');
+            $this->redirect('/plugins');
+            return;
+        }
 
         if ($page === null) {
             $this->notFound();

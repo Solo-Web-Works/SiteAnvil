@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-29 — Security stage 4 (root login probe, Adminer follow-up gate, plugin hook isolation, route name bounds)
+
+This stage closes the remaining small security gaps from `notes/audit-results.md` and starts the Stage 4 maintainability fixes: M-04/U-09 (live MariaDB root login test), N-10 (Adminer follow-up gate), plugin hook failure boundaries and R-08 (route name bounds). No new third-party dependency was added.
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `src/Cli/Doctor.php` | Adds `probeRootLogin()`. It tries a real MariaDB root login with no password as a non-root user (`www-data` when run as root). `doctor` now fails if root accepts the login and warns when the test cannot run. |
+| `public/adminer/index.php` | Marks the Adminer session at auto-login and allows follow-up requests only with that session mark. `?username=` and `?server=` no longer grant access without it. Site names use the same bounds as `Rules::slug`. |
+| `src/Plugins/PluginManager.php` | A broken plugin panel, vhost hook or doctor check is logged as a warning and skipped instead of stopping the whole page, vhost build or doctor run. `siteVhost()` takes an optional logger. |
+| `src/Web/App.php` | Site route patterns and `isPage()` use the same name bounds as `Rules::slug` (2–32 characters, start with a letter, end with a letter or digit). A broken plugin web page shows an error message and returns to the Plugins page. |
+| `src/Cli/Kernel.php`, `src/Ops/SiteState.php` | Pass the logger to `PluginManager::siteVhost()`. |
+| `tests/unit-security.php` | Adds checks for config example/default key drift and for a broken plugin doctor hook becoming a warning row. |
+| `tests/security-regression.sh` | Adds a check that `Doctor::probeRootLogin()` detects a root login with no password. |
+| `tests/web-security.sh` | Adds checks for long and one-character site route names, and for an Adminer follow-up request without an Adminer session. |
+| `README.md` | Documents the live root login test, the Adminer follow-up session mark, plugin hook isolation and route name bounds. |
+
+### Tests
+
+```bash
+php tests/unit-security.php
+bash tests/security-regression.sh
+bash tests/web-security.sh
+```
+
 ## 2026-12-28 — Security stage 3 (worker recovery, limits, audit trail, session expiry)
 
 This stage fixes the remaining worker concurrency, abuse-limit, audit-trail and session findings from `notes/audit-results.md`: N-04 (stale job recovery), N-08, N-09 and the rest of M-01. No new third-party dependency was added.

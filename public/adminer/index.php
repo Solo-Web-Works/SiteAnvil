@@ -103,6 +103,7 @@ if ($isFile) {
 }
 
 $siteSlug = '';
+$csrfOk = false;
 
 if ($method === 'POST' && isset($_POST['site'])) {
     if (!$session->checkCsrf($_POST['_token'] ?? null)) {
@@ -111,65 +112,13 @@ if ($method === 'POST' && isset($_POST['site'])) {
     }
 
     $siteSlug = is_string($_POST['site']) ? trim($_POST['site']) : '';
+    $csrfOk = true;
 } elseif (is_string($_GET['site'] ?? null)) {
     $siteSlug = trim($_GET['site']);
 }
 
 $hasLogin = isset($_GET['username']);
-$autoLogin = $method === 'POST' && $siteSlug !== '';
-
-// Adminer sends its own navigation requests without our site parameter.
-// They still need a SiteAnvil login, and Adminer checks its own session auth.
-$adminerFollowup = $siteSlug === '' && $hasLogin && isset($_GET['server']);
-
-if (!$isFile) {
-    if ($siteSlug === '' && !$adminerFollowup) {
-        session_write_close();
-        header('Location: /databases', true, 303);
-        exit;
-    }
-
-    if ($siteSlug !== '') {
-        if (preg_match('/^[a-z0-9-]{1,64}$/', $siteSlug) !== 1) {
-            session_write_close();
-            $fail(404, 'Site not found', 'That site name is not valid.');
-        }
-
-        $site = (new Instances($pdo))->find($siteSlug);
-
-        if ($site === null) {
-            session_write_close();
-            $fail(404, 'Site not found', 'That site is not managed by SiteAnvil.');
-        }
-
-        if (!$autoLogin && !$hasLogin) {
-            session_write_close();
-            $fail(403, 'Open Adminer from the Databases page', 'Use the Open in Adminer button so the request carries a CSRF token.');
-        }
-
-        if ($autoLogin) {
-            Audit::record(
-                $pdo,
-                'adminer.open',
-                $siteSlug,
-                'ok',
-                'auto-login',
-                (string) $userRow['username'],
-                (string) ($_SERVER['REMOTE_ADDR'] ?? '')
-            );
-            $_POST['auth'] = [
-                'driver' => 'server',
-                'server' => 'localhost',
-                'username' => (string) $site['db_user'],
-                'password' => (string) $site['db_pass'],
-                'db' => (string) $site['db_name'],
-            ];
-        }
-    } elseif (!$hasLogin) {
-        session_write_close();
-                    $fail(403, 'Open Adminer from the Databases page', 'Use the Open in Adminer button so the request carries a CSRF token.');
-    }
-}
+$autoLogin = $csrfOk && $siteSlug !== '';
 
 // Close the control-plane session before Adminer uses its own session.
 session_write_close();
@@ -197,19 +146,75 @@ if (!$isFile) {
         'samesite' => 'Lax',
     ]);
 
+    session_start();
+    $adminerSession = !empty($_SESSION['siteanvil_site']);
+
+    if ($siteSlug === '') {
+        if (!$adminerSession) {
+            session_write_close();
+
+            // Adminer sends its own navigation requests without our site parameter.
+            // Without the session mark set at auto-login they are not allowed.
+            if ($hasLogin || isset($_GET['server'])) {
+                $fail(403, 'Open Adminer from the Databases page', 'Use the Open in Adminer button so the request carries a CSRF token.');
+            }
+
+            header('Location: /databases', true, 303);
+            exit;
+        }
+    } else {
+        if (preg_match('/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/', $siteSlug) !== 1) {
+            session_write_close();
+            $fail(404, 'Site not found', 'That site name is not valid.');
+        }
+
+        $site = (new Instances($pdo))->find($siteSlug);
+
+        if ($site === null) {
+            session_write_close();
+            $fail(404, 'Site not found', 'That site is not managed by SiteAnvil.');
+        }
+
+        if (!$autoLogin && !$adminerSession) {
+            session_write_close();
+            $fail(403, 'Open Adminer from the Databases page', 'Use the Open in Adminer button so the request carries a CSRF token.');
+        }
+
+        if ($autoLogin) {
+            Audit::record(
+                $pdo,
+                'adminer.open',
+                $siteSlug,
+                'ok',
+                'auto-login',
+                (string) $userRow['username'],
+                (string) ($_SERVER['REMOTE_ADDR'] ?? '')
+            );
+            $_POST['auth'] = [
+                'driver' => 'server',
+                'server' => 'localhost',
+                'username' => (string) $site['db_user'],
+                'password' => (string) $site['db_pass'],
+                'db' => (string) $site['db_name'],
+            ];
+        }
+    }
+
     if ($autoLogin) {
-        // New automatic sign-in: clear old Adminer session data, rotate the ID and
-        // set the CSRF token Adminer 6 checks on a login POST. SiteAnvil already
-        // checked its own CSRF token before it set $_POST['auth'].
-        session_start();
+        // New automatic sign-in: clear old Adminer session data, rotate the ID,
+        // mark the session for follow-up requests and set the CSRF token Adminer 6
+        // checks on a login POST. SiteAnvil already checked its own CSRF token
+        // before it set $_POST['auth'].
         $_SESSION = [];
         session_regenerate_id(true);
+        $_SESSION['siteanvil_site'] = $siteSlug;
         $tokenSeed = bin2hex(random_bytes(16));
         $_SESSION['token'] = $tokenSeed;
         $tokenKey = bin2hex(random_bytes(16));
         $_POST['token'] = bin2hex($tokenKey ^ $tokenSeed) . ':' . $tokenKey;
-        session_write_close();
     }
+
+    session_write_close();
 }
 
 if (!isset($_SERVER['HTTP_SEC_FETCH_SITE'])) {

@@ -301,7 +301,8 @@ final class Doctor
 
     /**
      * MariaDB root must not accept a password login. Only the unix socket login is safe.
-     * This checks the stored authentication plugin in the failing direction.
+     * This checks the stored authentication plugin and then tries a real login with no
+     * password as a non-root user.
      *
      * @return array{0: string, 1: string, 2: string}
      */
@@ -328,11 +329,81 @@ final class Doctor
                     );
                 }
             }
-
-            return $this->row('database root auth', self::OK, 'root uses socket authentication');
         } catch (\Throwable $e) {
             return $this->row('database root auth', self::WARN, 'cannot check mysql.user: ' . $e->getMessage());
         }
+
+        [$accepted, $detail] = self::probeRootLogin($this->config);
+
+        if ($accepted === true) {
+            return $this->row(
+                'database root auth',
+                self::FAIL,
+                'root accepts a login with no password from a non-root user; set root to unix_socket authentication'
+            );
+        }
+
+        if ($accepted === null) {
+            return $this->row('database root auth', self::WARN, 'root uses socket authentication; ' . $detail);
+        }
+
+        return $this->row('database root auth', self::OK, 'root uses socket authentication and refuses a login with no password');
+    }
+
+    /**
+     * Try to log in to MariaDB as root with no password as a non-root user.
+     * Returns [accepted, detail]. accepted is null when the test cannot run.
+     *
+     * @return array{0: bool|null, 1: string}
+     */
+    public static function probeRootLogin(Config $config): array
+    {
+        $client = null;
+        foreach (['/usr/bin/mariadb', '/usr/bin/mysql', '/usr/local/bin/mariadb', '/usr/local/bin/mysql'] as $path) {
+            if (is_executable($path)) {
+                $client = $path;
+                break;
+            }
+        }
+
+        if ($client === null) {
+            return [null, 'no mysql client found for the login test'];
+        }
+
+        $command = [
+            $client,
+            '--protocol=socket',
+            '--socket=' . (string) $config->get('db.socket'),
+            '-u', 'root',
+            '--connect-timeout=3',
+            '-e', 'SELECT 1',
+        ];
+
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            try {
+                $command = array_merge(SiteUser::prefix('www-data'), $command);
+            } catch (\Throwable $e) {
+                return [null, 'cannot drop root for the login test: ' . $e->getMessage()];
+            }
+        }
+
+        try {
+            $result = \SiteAnvil\Support\Process::run($command, null, [], 15);
+        } catch (\Throwable $e) {
+            return [null, 'login test failed to start: ' . $e->getMessage()];
+        }
+
+        if ($result->ok()) {
+            return [true, 'root accepts a login with no password'];
+        }
+
+        $output = trim($result->output());
+
+        if (preg_match('/Access denied/i', $output) === 1) {
+            return [false, 'login refused'];
+        }
+
+        return [null, 'login test could not connect: ' . ($output !== '' ? $output : 'no output')];
     }
 
     /** @return array{0: string, 1: string, 2: string} */

@@ -267,6 +267,57 @@ try {
     $installerGrant = (string) file_get_contents(dirname(__DIR__) . '/install/install.sh');
     check('installer grants audit insert to the web user', str_contains($installerGrant, 'GRANT INSERT ON siteanvil.audit_log'));
 
+    // Config example keeps the same keys as the defaults.
+    $example = require dirname(__DIR__) . '/config/config.example.php';
+    $configDefaults = new Config([]);
+    $drift = [];
+
+    foreach (['db', 'paths', 'web', 'owner', 'sites', 'backups', 'fpm', 'ssl', 'app'] as $section) {
+        $values = is_array($example[$section] ?? null) ? $example[$section] : [];
+        $defaultsSection = is_array($configDefaults->get($section)) ? $configDefaults->get($section) : [];
+
+        foreach (array_keys($values) as $key) {
+            if ($configDefaults->get($section . '.' . $key, '__missing__') === '__missing__') {
+                $drift[] = $section . '.' . $key;
+            }
+        }
+
+        foreach (array_keys($defaultsSection) as $key) {
+            if (!array_key_exists($key, $values)) {
+                $drift[] = $section . '.' . $key;
+            }
+        }
+    }
+
+    check('config example keys match the defaults', $drift === []);
+
+    // A broken plugin hook must not stop doctor checks.
+    $brokenDir = dirname(__DIR__) . '/plugins/zzboundary';
+    removeTree($brokenDir);
+    mkdir($brokenDir, 0750, true);
+    file_put_contents(
+        $brokenDir . '/plugin.json',
+        '{"id":"zzboundary","name":"Boundary Test","class":"SiteAnvil\\\\Plugins\\\\Zzboundary\\\\Boundary"}'
+    );
+    file_put_contents(
+        $brokenDir . '/Boundary.php',
+        "<?php\ndeclare(strict_types=1);\nnamespace SiteAnvil\\Plugins\\Zzboundary;\n"
+            . "use SiteAnvil\\Config;\nuse SiteAnvil\\Plugins\\BasePlugin;\n"
+            . "final class Boundary extends BasePlugin { public function doctorChecks(Config \$config): array { throw new \\RuntimeException('broken hook'); } }\n"
+    );
+    try {
+        $rows = \SiteAnvil\Plugins\PluginManager::doctorChecks(new Config([]));
+    } finally {
+        removeTree($brokenDir);
+    }
+    $brokenRow = null;
+    foreach ($rows as $row) {
+        if (($row[0] ?? '') === 'plugin zzboundary') {
+            $brokenRow = $row;
+        }
+    }
+    check('broken plugin doctor hook becomes a warning row', is_array($brokenRow) && ($brokenRow[1] ?? '') === 'warn' && str_contains((string) ($brokenRow[2] ?? ''), 'broken hook'));
+
     // Adminer pins come from Release.
     require_once dirname(__DIR__) . '/plugins/database/Database.php';
     check('Adminer hash constant matches Release', \SiteAnvil\Plugins\Database\Database::ADMINER_SHA256 === Release::ADMINER_SHA256);
@@ -274,6 +325,7 @@ try {
     check('Adminer plugin points at vendor/adminer', str_contains(\SiteAnvil\Plugins\Database\Database::adminerFile(), '/vendor/adminer/adminer-' . Release::ADMINER_VERSION . '.php'));
 } finally {
     removeTree($tmp);
+    removeTree(dirname(__DIR__) . '/plugins/zzboundary');
 }
 
 echo "\npassed {$passed}, failed {$failed}\n";

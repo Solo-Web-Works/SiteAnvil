@@ -124,7 +124,7 @@ final class SiteState implements Operation
                     $path,
                     (string) $instance['php_version'],
                     $log,
-                    PluginManager::siteVhost($instance, $pdo)
+                    PluginManager::siteVhost($instance, $pdo, $log)
                 );
             }
 

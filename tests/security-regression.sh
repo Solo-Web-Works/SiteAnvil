@@ -302,6 +302,10 @@ eq "no temp folder left in state backup dir" "" "$LEFTOVER"
 LEFTOVER_TMP="$(find /tmp -maxdepth 1 -name 'siteanvil-state-*' -user "$(id -un)" -print 2>/dev/null | head -1)"
 eq "no temp folder left in /tmp" "" "$LEFTOVER_TMP"
 
+# --- Live root login probe detects a login with no password
+PROBE="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); [$ok,$detail]=SiteAnvil\Cli\Doctor::probeRootLogin($c); echo $ok === true ? "accepted" : ($ok === false ? "rejected" : "unknown");' 2>/dev/null)"
+eq "root login probe detects a passwordless root login" "accepted" "$PROBE"
+
 # --- Adminer hash constant matches the pinned value (if the file exists locally)
 if [ -f vendor/adminer/adminer-6.3.4.php ]; then
     ACTUAL="$(sha256sum vendor/adminer/adminer-6.3.4.php | awk '{print $1}')"

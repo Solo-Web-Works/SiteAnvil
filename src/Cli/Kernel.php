@@ -659,7 +659,7 @@ final class Kernel
                     $itemPath,
                     $itemPhp,
                     $log,
-                    PluginManager::siteVhost($item, $pdo)
+                    PluginManager::siteVhost($item, $pdo, $log)
                 );
 
                 echo 'Vhost written for ' . $itemSlug . ': ' . $apache->file($itemSlug) . PHP_EOL;

@@ -149,6 +149,13 @@ hasre "dashboard has no-store" '^cache-control: no-store' "$HDR"
 hasre "dashboard CSP has base-uri none" "base-uri 'none'" "$HDR"
 hasre "dashboard CSP has object-src none" "object-src 'none'" "$HDR"
 
+# 3b. Site route names use the same bounds as Rules::slug.
+LONG_SLUG="$(printf 'a%.0s' $(seq 1 40))"
+req "$JAR" "$BASE/sites/$LONG_SLUG"
+eq "long site name route is not found" "404" "$CODE"
+req "$JAR" "$BASE/sites/a"
+eq "one-character site name route is not found" "404" "$CODE"
+
 # 4. Login rotation and throttle: 5 wrong from fresh sessions, then 6th is 429.
 for i in $(seq 1 5); do
     req "$JAR2" "$BASE/login"
@@ -256,6 +263,12 @@ if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
     [ "$(wc -c < "$BODY")" -gt 1000 ] && pass "Adminer stylesheet is not empty" || fail "Adminer stylesheet is not empty"
     req "$JAR" "$BASE/adminer/?site=alpha&server=localhost&username=wp_alpha&db=wp_alpha"
     eq "Adminer page reopens with site" "200" "$CODE"
+    rm -f "$T/cookies_adminer.txt"
+    req "$T/cookies_adminer.txt" "$BASE/login"
+    TOKEN6="$(token)"
+    req "$T/cookies_adminer.txt" -X POST "$BASE/login" --data-urlencode "_token=$TOKEN6" --data-urlencode "username=admin" --data-urlencode "password=changed-pass-67890"
+    req "$T/cookies_adminer.txt" "$BASE/adminer/?username=wp_alpha&server=localhost"
+    eq "Adminer follow-up without an Adminer session is refused" "403" "$CODE"
 else
     echo "skip Adminer page checks (vendor/adminer not installed)"
     req "$JAR" "$BASE/adminer/?site=alpha"

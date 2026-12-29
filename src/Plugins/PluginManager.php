@@ -166,7 +166,12 @@ final class PluginManager
                 continue;
             }
 
-            $panel = $plugin->sitePanel($site, $pdo);
+            try {
+                $panel = $plugin->sitePanel($site, $pdo);
+            } catch (\Throwable $e) {
+                error_log("siteanvil: plugin {$id} panel failed: " . $e->getMessage());
+                continue;
+            }
 
             if ($panel === null) {
                 continue;
@@ -189,7 +194,7 @@ final class PluginManager
      * @param array<string, mixed> $site
      * @return array<string, mixed>
      */
-    public static function siteVhost(array $site, PDO $pdo): array
+    public static function siteVhost(array $site, PDO $pdo, ?Logger $log = null): array
     {
         $out = [];
 
@@ -204,7 +209,19 @@ final class PluginManager
                 continue;
             }
 
-            foreach ($plugin->vhostData($site, $pdo) as $key => $value) {
+            try {
+                $data = $plugin->vhostData($site, $pdo);
+            } catch (\Throwable $e) {
+                $message = "Plugin {$id} vhost data failed: " . $e->getMessage();
+                if ($log !== null) {
+                    $log->warn($message);
+                } else {
+                    error_log('siteanvil: ' . $message);
+                }
+                continue;
+            }
+
+            foreach ($data as $key => $value) {
                 if (is_string($key)) {
                     $out[$key] = $value;
                 }
@@ -317,7 +334,14 @@ final class PluginManager
                 continue;
             }
 
-            foreach ($plugin->doctorChecks($config) as $row) {
+            try {
+                $checks = $plugin->doctorChecks($config);
+            } catch (\Throwable $e) {
+                $rows[] = ['plugin ' . $id, 'warn', 'check failed: ' . $e->getMessage()];
+                continue;
+            }
+
+            foreach ($checks as $row) {
                 if (is_array($row) && count($row) >= 3) {
                     $rows[] = [(string) $row[0], (string) $row[1], (string) $row[2]];
                 }
