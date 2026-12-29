@@ -20,6 +20,7 @@ final class Worker
     /** @return bool True when a job was run. */
     public function runOnce(): bool
     {
+        Audit::context('worker', '');
         $queue = new JobQueue($this->pdo);
         $job = $queue->claim();
 
@@ -30,6 +31,7 @@ final class Worker
         $id = (int) $job['id'];
         $type = (string) $job['type'];
         $log = null;
+        $target = $type;
 
         try {
             $log = new Logger($this->logDir() . '/' . $id . '.log');
@@ -40,10 +42,15 @@ final class Worker
                 throw new \RuntimeException('Job payload is not a JSON object.');
             }
 
+            if (isset($payload['slug']) && is_string($payload['slug'])) {
+                $target .= ':' . $payload['slug'];
+            }
+
             $result = Registry::make($type)->run($payload, $log);
             $safe = Redact::result($result);
             $log->info('Job result: ' . json_encode($safe, JSON_UNESCAPED_SLASHES));
             $queue->finish($id, $log->path());
+            Audit::record($this->pdo, 'job.ok', $target, 'ok', 'job #' . $id);
 
             return true;
         } catch (\Throwable $e) {
@@ -54,6 +61,7 @@ final class Worker
             }
 
             $queue->fail($id, $message, $log?->path());
+            Audit::record($this->pdo, 'job.error', $target, 'error', $message);
 
             return true;
         }

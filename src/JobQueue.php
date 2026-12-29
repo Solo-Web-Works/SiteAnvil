@@ -8,24 +8,91 @@ use PDO;
 
 /**
  * The job table is the only link between the web app and the worker.
+ *
+ * Enqueue is bounded: the queue has a global cap and a per-site cap, and an
+ * identical queued or running job is returned instead of added again.
  */
 final class JobQueue
 {
+    public const MAX_QUEUED_GLOBAL = 200;
+    public const MAX_PENDING_SITE = 10;
+
     public function __construct(private readonly PDO $pdo) {}
 
     /** @param array<string, mixed> $payload */
     public function enqueue(string $type, array $payload = [], ?int $instanceId = null): int
     {
+        $json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+        // One pending copy of the same action for the same site is enough.
+        if ($instanceId !== null) {
+            $dup = $this->pdo->prepare(
+                "SELECT id FROM jobs WHERE type = ? AND instance_id = ? AND payload = ?
+                 AND status IN ('queued','running') ORDER BY id LIMIT 1"
+            );
+            $dup->execute([$type, $instanceId, $json]);
+        } else {
+            $dup = $this->pdo->prepare(
+                "SELECT id FROM jobs WHERE type = ? AND instance_id IS NULL AND payload = ?
+                 AND status IN ('queued','running') ORDER BY id LIMIT 1"
+            );
+            $dup->execute([$type, $json]);
+        }
+
+        $existing = $dup->fetchColumn();
+        if ($existing !== false) {
+            return (int) $existing;
+        }
+
+        $queued = (int) $this->pdo->query("SELECT COUNT(*) FROM jobs WHERE status = 'queued'")->fetchColumn();
+        if ($queued >= self::MAX_QUEUED_GLOBAL) {
+            throw new \RuntimeException('The job queue is full. Wait for some jobs to end.');
+        }
+
+        if ($instanceId !== null) {
+            $pending = $this->pdo->prepare(
+                "SELECT COUNT(*) FROM jobs WHERE instance_id = ? AND status IN ('queued','running')"
+            );
+            $pending->execute([$instanceId]);
+            if ((int) $pending->fetchColumn() >= self::MAX_PENDING_SITE) {
+                throw new \RuntimeException('This site has too many jobs waiting. Wait for some jobs to end.');
+            }
+        }
+
         $stmt = $this->pdo->prepare(
             "INSERT INTO jobs (type, payload, instance_id, status) VALUES (?, ?, ?, 'queued')"
         );
-        $stmt->execute([
-            $type,
-            json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-            $instanceId,
-        ]);
+        $stmt->execute([$type, $json, $instanceId]);
+        $id = (int) $this->pdo->lastInsertId();
+        $slug = isset($payload['slug']) && is_string($payload['slug']) ? ':' . $payload['slug'] : '';
+        Audit::record($this->pdo, 'job.enqueue', $type . $slug, 'queued', 'job #' . $id);
 
-        return (int) $this->pdo->lastInsertId();
+        return $id;
+    }
+
+    /**
+     * Mark jobs left in 'running' by an earlier worker as errors. The worker
+     * holds one machine lock, so a new worker start means no other worker runs.
+     */
+    public function recoverStale(): int
+    {
+        $ids = $this->pdo->query("SELECT id FROM jobs WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN);
+        $count = 0;
+        $update = $this->pdo->prepare(
+            "UPDATE jobs SET status = 'error', exit_code = 1, error = ?, finished_at = NOW()
+             WHERE id = ? AND status = 'running'"
+        );
+        $message = 'The worker restarted while this job was running. Check the site, then queue the action again.';
+
+        foreach ($ids as $id) {
+            $update->execute([$message, (int) $id]);
+            if ($update->rowCount() > 0) {
+                $count++;
+                Audit::record($this->pdo, 'job.stale', 'job #' . (int) $id, 'error', $message);
+            }
+        }
+
+        return $count;
     }
 
     /** @return array<string, mixed>|null */

@@ -48,6 +48,8 @@ final class ScanSite implements Operation
 
         $repo = new Repo($pdo);
         $items = [];
+        $lookups = 0;
+        $budgetWarned = false;
 
         foreach (['plugin', 'theme'] as $kind) {
             $raw = Wp::output(
@@ -74,7 +76,12 @@ final class ScanSite implements Operation
                 $latest = null;
 
                 try {
-                    $latest = $repo->latest($kind, $name);
+                    $latest = $repo->latest($kind, $name, $lookups);
+
+                    if (!$budgetWarned && $lookups >= Repo::MAX_LOOKUPS_PER_SCAN) {
+                        $budgetWarned = true;
+                        $log->warn('wordpress.org lookup limit reached; later items keep their cached version.');
+                    }
                 } catch (\Throwable $e) {
                     $log->warn("wordpress.org lookup failed for {$kind} {$name}: " . $e->getMessage());
                 }

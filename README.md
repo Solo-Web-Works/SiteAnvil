@@ -298,6 +298,8 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 | `paths.logs` | Job logs | `/var/log/siteanvil` |
 | `paths.backups` | Backups, 7-day retention | `/var/backups/siteanvil` |
 | `backups.retention_days` | Days a backup is kept | `7` |
+| `backups.max_per_site` | Most backup rows one site can have | `20` |
+| `backups.min_free_mb` | Free disk space a backup needs (MB); `0` turns the check off | `512` |
 | `paths.wp_cli` | WP-CLI binary | `/usr/local/bin/wp` |
 | `paths.wp_cli_sha256` | Required SHA-256 of the WP-CLI binary | pinned WP-CLI 3.0.1 hash |
 | `web.base_url` | Control-plane URL used in CLI messages | `https://siteanvil.test` |
@@ -351,12 +353,16 @@ CHANGELOG.md           file-by-file change log
 
 - Each site runs as its own Linux user (`sa-<slug19>-<hash8>`), and WP-CLI jobs use `setpriv` to drop root. No operation uses `wp --allow-root`. File ownership is site user:`www-data` with mode `g+rwX,o-rwx`.
 - The control plane user `www-data` is the group owner of site files and logs, and can read `/etc/siteanvil/config.php` (`/etc/siteanvil` is `root:www-data` mode `0750`; the config file is mode `0640`). Site users cannot read the config, the control-plane sessions or another site's files.
-- The state database web login has limited grants: it can read state, insert jobs and bulk rows, toggle plugins, update `last_login_at`, and manage `login_attempts`. It cannot write users, instances, backups, job rows or the schema. The root worker uses the MariaDB root socket login. `doctor` fails if MariaDB root is not `unix_socket`.
+- The state database web login has limited grants: it can read state, insert jobs, bulk rows and audit rows, toggle plugins, update `last_login_at`, and manage `login_attempts`. It cannot write users, instances, backups, job rows, audit rows or the schema. The root worker uses the MariaDB root socket login. `doctor` fails if MariaDB root is not `unix_socket`.
+- An append-only `audit_log` table records sign-in success, failure and block, logout, session expiry or revocation, password change, plugin on/off, job enqueue and job result, user create/password from the CLI, and Adminer open. The web login can only INSERT audit rows.
+- A session ends after 30 minutes without a request or after 8 hours in total. A password change increases the user `session_version`, so other open sessions must sign in again.
 - The WordPress admin password is generated and is not written to the job log or job result. Set one with WP-CLI as the site user.
 - Site database passwords are in the state database and in `wp-config.php`, not in `.siteanvil.json`. Secrets are removed from logged commands, errors and job results.
 - Job logs and the worker log are `root:www-data` mode `0640` in a `0750` folder. Backups and state backups are root-only (`0700`). State backup temp files are created inside the root-only backup folder.
 - Every POST needs a session with a CSRF token; the session uses strict mode, the cookie is `HttpOnly` and `SameSite=Lax`, and the CSRF token rotates at sign-in. Responses block framing, inline script, base changes and objects, and carry `Cache-Control: no-store`.
 - Sign-in and account-password checks are rate limited per user name and IP in `login_attempts` (5 failures in 5 minutes). Unknown user names still run a dummy password check.
+- The job queue has 200 queued jobs overall and 10 pending jobs per site. An identical pending job returns the existing job id instead of adding a new row. When the worker starts, jobs left in `running` by an earlier worker become errors with a clear message.
+- A backup stops when the site already has `backups.max_per_site` rows or when free disk space is under `backups.min_free_mb`. A version scan makes at most 20 wordpress.org lookups; later items keep their cached version.
 - Account password changes become a signed `set_password` job. The web login cannot write `users.password_hash`. Use the new password after the worker runs. Sessions that are already open stay open, so sign out on a shared computer.
 - Every POST request is limited to 64 KB at Apache and in PHP. Larger requests get a 413 error.
 - SSL certificates are self-signed and stored in `/etc/siteanvil/ssl` (root-only). They protect nothing against a hostile network. Do not treat them as production HTTPS.

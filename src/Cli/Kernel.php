@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SiteAnvil\Cli;
 
+use SiteAnvil\Audit;
 use SiteAnvil\Backups;
 use SiteAnvil\Bulk;
 use SiteAnvil\Config;
@@ -221,13 +222,15 @@ final class Kernel
             $password = $password ?? self::password();
             self::checkPassword($password);
 
-            $users = new Users(Db::connect($this->config));
+            $pdo = Db::connect($this->config);
+            $users = new Users($pdo);
 
             if ($users->find($name) !== null) {
                 throw new \RuntimeException("User '{$name}' already exists. Use: siteanvil user:passwd {$name}");
             }
 
             $users->create($name, $password);
+            Audit::record($pdo, 'user.create', $name, 'ok', 'created from the CLI', 'cli', '');
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
@@ -264,7 +267,8 @@ final class Kernel
             $password = $password ?? self::password();
             self::checkPassword($password);
 
-            $users = new Users(Db::connect($this->config));
+            $pdo = Db::connect($this->config);
+            $users = new Users($pdo);
             $user = $users->find($name);
 
             if ($user === null) {
@@ -272,6 +276,7 @@ final class Kernel
             }
 
             $users->setPassword((int) $user['id'], $password);
+            Audit::record($pdo, 'user.password', $name, 'ok', 'changed from the CLI', 'cli', '');
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
@@ -414,6 +419,13 @@ final class Kernel
             }
 
             @chmod($lockDir . '/worker.lock', 0640);
+            $queue = new JobQueue(Db::connect($this->config));
+            $recovered = $queue->recoverStale();
+
+            if ($recovered > 0) {
+                echo "Recovered {$recovered} job(s) left running by an earlier worker." . PHP_EOL;
+            }
+
             $worker = new Worker($this->config, Db::connect($this->config));
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);

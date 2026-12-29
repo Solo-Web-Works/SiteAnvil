@@ -16,11 +16,16 @@ final class Repo
 {
     /** Seconds a cached version stays fresh. */
     public const TTL = 21600;
+    /** Most wordpress.org network lookups one scan may make. */
+    public const MAX_LOOKUPS_PER_SCAN = 20;
 
     public function __construct(private readonly PDO $pdo) {}
 
-    /** Latest wordpress.org version for one plugin or theme, or null when it is not in the repo. */
-    public function latest(string $kind, string $name): ?string
+    /**
+     * Latest wordpress.org version for one plugin or theme, or null when it is not in the repo.
+     * When $lookups is given, a network lookup is skipped after $maxLookups; a stale cached value is used.
+     */
+    public function latest(string $kind, string $name, ?int &$lookups = null, int $maxLookups = self::MAX_LOOKUPS_PER_SCAN): ?string
     {
         $kind = $kind === 'theme' ? 'theme' : 'plugin';
 
@@ -39,6 +44,14 @@ final class Repo
 
         if ($fresh) {
             return $cached;
+        }
+
+        if ($lookups !== null && $lookups >= $maxLookups) {
+            return $cached;
+        }
+
+        if ($lookups !== null) {
+            $lookups++;
         }
 
         $result = $this->fetch($kind, $name);

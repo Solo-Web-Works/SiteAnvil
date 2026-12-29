@@ -9,6 +9,11 @@ namespace SiteAnvil\Web;
  */
 final class Session
 {
+    /** Minutes without a request before the session ends. */
+    public const IDLE_SECONDS = 1800;
+    /** Hours after sign-in before the session ends. */
+    public const ABSOLUTE_SECONDS = 28800;
+
     public static function start(): self
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -61,13 +66,50 @@ final class Session
         return is_string($name) && $name !== '' ? $name : null;
     }
 
-    public function login(int $id, string $name): void
+    public function login(int $id, string $name, int $version = 0): void
     {
         session_regenerate_id(true);
         $_SESSION['user_id'] = $id;
         $_SESSION['username'] = $name;
+        $_SESSION['session_version'] = $version;
+        $_SESSION['login_at'] = time();
+        $_SESSION['last_seen'] = time();
         // Rotate the CSRF token on every new sign-in.
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    }
+
+    /** Version of the user record at sign-in. A password change increases it. */
+    public function sessionVersion(): int
+    {
+        $value = $_SESSION['session_version'] ?? 0;
+
+        return is_numeric($value) ? (int) $value : 0;
+    }
+
+    public function touch(): void
+    {
+        $_SESSION['last_seen'] = time();
+    }
+
+    /** True when the session passed the idle time or absolute time. */
+    public function expired(?int $now = null): bool
+    {
+        $login = $_SESSION['login_at'] ?? null;
+        $seen = $_SESSION['last_seen'] ?? null;
+
+        if (!is_numeric($login) || !is_numeric($seen)) {
+            // A session made before this check must sign in again.
+            return $this->userId() !== null;
+        }
+
+        return self::timedOut((int) $login, (int) $seen, $now);
+    }
+
+    public static function timedOut(int $loginAt, int $lastSeen, ?int $now = null): bool
+    {
+        $now ??= time();
+
+        return ($now - $lastSeen) > self::IDLE_SECONDS || ($now - $loginAt) > self::ABSOLUTE_SECONDS;
     }
 
     public function logout(): void

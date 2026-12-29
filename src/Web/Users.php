@@ -63,10 +63,10 @@ final class Users
         $this->setPasswordHash($id, password_hash($password, PASSWORD_DEFAULT));
     }
 
-    /** Store an already hashed password. Used by the root worker password job. */
+    /** Store an already hashed password and end all open sessions. */
     public function setPasswordHash(int $id, string $hash): void
     {
-        $this->pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        $this->pdo->prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')
             ->execute([$hash, $id]);
     }
 

@@ -68,6 +68,7 @@ return [
         'systemctl' => '$T/stub/systemctl',
     ],
     'ssl' => ['dir' => '$T/ssl', 'openssl' => '/usr/bin/openssl'],
+    'backups' => ['retention_days' => 7, 'max_per_site' => 20, 'min_free_mb' => 0],
     'app' => ['secret' => 'integration-test-secret'],
 ];
 PHP
@@ -101,6 +102,24 @@ eq "plugin defaults: database on" "1" "$($MD "SELECT enabled FROM plugins WHERE 
 $MD "DELETE FROM plugins WHERE plugin='ssl'"
 MISSING="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); echo SiteAnvil\Plugins\PluginManager::isEnabled("ssl", SiteAnvil\Db::connect($c)) ? "1" : "0";' 2>"$T/plugin.err")"
 eq "plugin with no row is off" "0" "$MISSING"
+
+# --- Job queue deduplication, caps and stale job recovery
+DEDUP="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); $q=new SiteAnvil\JobQueue(SiteAnvil\Db::connect($c)); $a=$q->enqueue("ping", ["message"=>"dedup-check"]); $b=$q->enqueue("ping", ["message"=>"dedup-check"]); echo $a === $b ? "same" : "diff";' 2>/dev/null)"
+eq "duplicate pending job returns the same id" "same" "$DEDUP"
+$MD "DELETE FROM jobs WHERE type='ping' AND status='queued'"
+for i in $(seq 1 200); do
+    $M "INSERT INTO siteanvil.jobs (type, payload, status) VALUES ('ping', '{}', 'queued')"
+done
+CAP="$(php -r 'require "src/autoload.php"; $c=SiteAnvil\Config::load(); try { (new SiteAnvil\JobQueue(SiteAnvil\Db::connect($c)))->enqueue("ping", ["message"=>"cap-check"]); echo "queued"; } catch (RuntimeException $e) { echo $e->getMessage(); }' 2>/dev/null)"
+has "queue cap stops a flood" "queue is full" "$CAP"
+$MD "DELETE FROM jobs WHERE type='ping' AND status='queued'"
+$M "INSERT INTO siteanvil.jobs (type, payload, status, started_at) VALUES ('ping', '{\"message\":\"stale\"}', 'running', NOW())"
+STALE_ID="$($MD "SELECT MAX(id) FROM jobs WHERE status='running'")"
+OUT="$(php bin/siteanvil worker --once 2>&1)"
+has "worker start recovers an interrupted job" "Recovered 1" "$OUT"
+eq "interrupted job becomes an error" "error" "$($MD "SELECT status FROM jobs WHERE id=$STALE_ID")"
+has "interrupted job error is clear" "worker restarted" "$($MD "SELECT error FROM jobs WHERE id=$STALE_ID")"
+$MD "DELETE FROM jobs WHERE id=$STALE_ID"
 
 # --- Worker singleton lock
 php bin/siteanvil worker --loop > "$T/worker.out" 2>&1 &
@@ -234,6 +253,31 @@ $MD "UPDATE backups SET files_path='$T/backups/blog/traversal.tar.gz', db_path='
 OUT="$(php bin/siteanvil restore blog "$BK_ID" 2>&1)"; RC=$?
 eq "restore with traversal fails" "1" "$RC"
 [ ! -e "$T/www/escaped.txt" ] && [ ! -e "$T/escaped.txt" ] && pass "traversal file was not extracted" || fail "traversal file was not extracted"
+
+# --- Backup quota check
+DONE_BACKUPS="$($MD "SELECT COUNT(*) FROM backups WHERE instance_id=(SELECT id FROM instances WHERE slug='blog')")"
+NEED=$(( 20 - DONE_BACKUPS ))
+printf 'dummy\n' > "$T/backups/blog/dummy.tar.gz"
+printf 'dummy\n' > "$T/backups/blog/dummy.sql.gz"
+for i in $(seq 1 "$NEED"); do
+    $MD "INSERT INTO backups (instance_id, path, files_path, db_path, label, created_at) SELECT id, '$T/backups/blog', '$T/backups/blog/dummy.tar.gz', '$T/backups/blog/dummy.sql.gz', 'quota-dummy', NOW() FROM instances WHERE slug='blog'"
+done
+OUT="$(php bin/siteanvil backup blog 2>&1)"; RC=$?
+eq "backup over the per-site limit fails" "1" "$RC"
+has "backup limit error names the maximum" "maximum number of backups" "$OUT"
+$MD "DELETE FROM backups WHERE label='quota-dummy'"
+
+# --- Audit trail rows from CLI and worker
+$MD "DELETE FROM audit_log"
+php bin/siteanvil user:create audituser --password=audit-pass-12345 > "$T/audit-user.out" 2>&1
+eq "user:create writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.create' AND target='audituser' AND actor='cli'")"
+php bin/siteanvil user:passwd audituser --password=audit-pass-67890 > "$T/audit-passwd.out" 2>&1
+eqq "user:passwd writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.password' AND target='audituser'")"
+eqq "user:passwd increases session_version" "1" "$($MD "SELECT session_version FROM users WHERE username='audituser'")"
+OUT="$(php bin/siteanvil backup blog 2>&1)"; RC=$?
+eqq "backup works again after quota rows are removed" "0" "$RC"
+eq "worker writes job result audit rows" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='job.ok' AND actor='worker'")"
+eq "job enqueue writes audit rows" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='job.enqueue'")"
 
 # --- Hosts marker boundary on delete
 printf '127.0.0.1 old.test # siteanvil:blog-old\n' >> "$T/hosts"

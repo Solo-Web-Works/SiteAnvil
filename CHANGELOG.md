@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-28 — Security stage 3 (worker recovery, limits, audit trail, session expiry)
+
+This stage fixes the remaining worker concurrency, abuse-limit, audit-trail and session findings from `notes/audit-results.md`: N-04 (stale job recovery), N-08, N-09 and the rest of M-01. No new third-party dependency was added.
+
+### Added files
+
+| File | Change |
+|---|---|
+| `sql/010_audit_log.sql` | Append-only `audit_log` table for sign-in, account, plugin, job and Adminer events. |
+| `sql/011_session_version.sql` | Adds `users.session_version`, increased by every password change. |
+| `src/Audit.php` | Writes audit rows with actor, IP, action, target, result and short detail. An audit failure never stops the action. |
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `src/JobQueue.php` | Caps queued jobs (200 overall, 10 per site), returns the existing job for an identical pending job, writes job enqueue audit rows and adds `recoverStale()` for jobs left in `running`. |
+| `src/Worker.php` | Records `job.ok` and `job.error` audit rows with the job type and slug. |
+| `src/Cli/Kernel.php` | Runs `recoverStale()` after the worker lock is taken; records `user.create` and `user.password` audit rows. |
+| `src/Web/App.php` | Sets the audit actor/IP, records sign-in, logout, password change and plugin toggle events, ends expired sessions, rejects sessions with an old `session_version`, and shows a short 503 page when the queue is full. |
+| `src/Web/Session.php` | Adds a 30-minute idle limit, an 8-hour absolute limit and the user session version. |
+| `src/Web/Users.php` | `setPasswordHash()` increases `session_version` and ends open sessions. |
+| `public/adminer/index.php` | Rejects expired or revoked sessions and records `adminer.open`. |
+| `src/Ops/BackupSite.php` | Checks `backups.min_free_mb` and `backups.max_per_site` before a backup; prunes old rows first. |
+| `src/Ops/ScanSite.php`, `src/Repo.php` | Caps wordpress.org lookups per scan at 20; later items keep their cached version. |
+| `src/Config.php`, `config/config.example.php` | Adds `backups.max_per_site` (20) and `backups.min_free_mb` (512). |
+| `install/install.sh` | Grants INSERT on `siteanvil.audit_log` to the limited web database login. |
+| `views/dashboard.php` | Fixes the stale job labels (`plugin_manage`, `theme_manage`) and adds `set_password`. |
+| `tests/unit-security.php` | Adds session timeout, backup limit, scan budget and migration/grant checks. |
+| `tests/security-regression.sh` | Adds queue dedup/cap, stale recovery, backup quota, audit rows and session-version checks. |
+| `tests/web-security.sh` | Adds audit checks for sign-in, password change, plugin toggle, logout and Adminer; checks that a password change ends old sessions. |
+| `README.md` | Documents audit log, session limits, queue caps, backup quota, disk check and scan lookup limit. |
+
+### Tests
+
+```bash
+php tests/unit-security.php
+bash tests/security-regression.sh
+bash tests/web-security.sh
+```
+
 ## 2026-12-28 — Security stage 2 (host boundary, supply chain, release controls)
 
 This stage fixes the remaining network, vhost, dependency and release controls from `notes/audit-results.md`: H-06, N-07, S3-01 to S3-06 and the related Adminer findings. No new third-party dependency was added. Existing tools (`openssl`, `sha256sum`, `curl`/`wget`, PHP hash functions) are used.

@@ -48,6 +48,8 @@ final class Config
         ],
         'backups' => [
             'retention_days' => 7,
+            'max_per_site' => 20,
+            'min_free_mb' => 512,
         ],
         'fpm' => [
             'etc' => '/etc/php',

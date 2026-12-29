@@ -10,6 +10,7 @@ declare(strict_types=1);
  * not reachable without this wrapper.
  */
 
+use SiteAnvil\Audit;
 use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
@@ -59,11 +60,17 @@ try {
     $fail(500, 'SiteAnvil cannot start', 'The control plane cannot read its config file or reach its database.');
 }
 
-if ((new Users($pdo))->findById($userId) === null) {
+$userRow = (new Users($pdo))->findById($userId);
+
+if ($userRow === null
+    || $session->expired()
+    || (int) ($userRow['session_version'] ?? 0) !== $session->sessionVersion()) {
     $session->logout();
     header('Location: /login', true, 303);
     exit;
 }
+
+$session->touch();
 
 if (!PluginManager::isEnabled('database', $pdo)) {
     session_write_close();
@@ -141,6 +148,15 @@ if (!$isFile) {
         }
 
         if ($autoLogin) {
+            Audit::record(
+                $pdo,
+                'adminer.open',
+                $siteSlug,
+                'ok',
+                'auto-login',
+                (string) $userRow['username'],
+                (string) ($_SERVER['REMOTE_ADDR'] ?? '')
+            );
             $_POST['auth'] = [
                 'driver' => 'server',
                 'server' => 'localhost',

@@ -56,6 +56,27 @@ final class BackupSite implements Operation
 
         $this->makeDir($dir);
 
+        $minFreeMb = (int) $config->get('backups.min_free_mb', 512);
+        $free = @disk_free_space($dir);
+
+        if ($minFreeMb > 0 && is_float($free) && $free < $minFreeMb * 1024 * 1024) {
+            throw new \RuntimeException('Not enough free disk space for a backup.');
+        }
+
+        $backups = new Backups($pdo);
+
+        foreach ($backups->prune($config, $log) as $gone) {
+            $log->info('Pruned ' . $gone);
+        }
+
+        $limit = (int) $config->get('backups.max_per_site', 20);
+
+        if ($limit > 0 && count($backups->forInstance((int) $instance['id'], 1000)) >= $limit) {
+            throw new \RuntimeException(
+                "Site '{$slug}' has the maximum number of backups ({$limit}). Wait for the retention cleanup or remove an old backup."
+            );
+        }
+
         $base = $slug . '-' . date('Ymd-His');
         $files = $dir . '/' . $base . '.tar.gz';
         $dump = $dir . '/' . $base . '.sql.gz';
@@ -74,7 +95,6 @@ final class BackupSite implements Operation
         @chmod($dump, 0640);
 
         $size = (int) @filesize($files) + (int) @filesize($dump);
-        $backups = new Backups($pdo);
         $id = $backups->add((int) $instance['id'], $dir, $files, $dump, $size, $label);
 
         $log->info("Backup #{$id} is ready: " . basename($files) . ', ' . basename($dump) . " ({$size} bytes)");

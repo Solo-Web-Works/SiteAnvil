@@ -69,6 +69,7 @@ return [
         'bin' => '$T/stub/php-fpm',
         'systemctl' => '$T/stub/systemctl',
     ],
+    'backups' => ['retention_days' => 7, 'max_per_site' => 20, 'min_free_mb' => 0],
     'app' => ['secret' => 'web-test-secret-value'],
 ];
 PHP
@@ -165,6 +166,8 @@ eq "throttled login returns 429 with a new session" "429" "$CODE"
 has "throttle message shown" "Too many tries" "$BODY"
 # Clear throttle rows for the rest of the test.
 $MD "DELETE FROM login_attempts"
+eq "audit trail records a failed sign-in" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.login' AND result='error'")"
+eq "audit trail records a blocked sign-in" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.login' AND result='blocked'")"
 
 # 5. CSRF guard on site create.
 req "$JAR" "$BASE/sites/new"
@@ -188,6 +191,11 @@ for _ in $(seq 1 60); do
     sleep 0.25
 done
 eq "set_password job is ok" "ok" "$STATUS"
+eq "password change increases session_version" "1" "$($MD "SELECT session_version FROM users WHERE username='admin'")"
+req "$JAR" "$BASE/"
+eq "old session is ended after a password change" "303" "$CODE"
+eq "old session redirects to login" "/login" "$LOCATION"
+eq "audit trail records the password change" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.password_change'")"
 PW_JOB="$($MD "SELECT id FROM jobs WHERE type='set_password' ORDER BY id DESC LIMIT 1")"
 PW_LOG="$T/logs/jobs/$PW_JOB.log"
 hasnt "password hash is not in the set_password job log" "changed-pass-67890" "$(cat "$PW_LOG" 2>/dev/null)"
@@ -202,6 +210,25 @@ TOKEN4="$(token)"
 req "$T/cookies4.txt" -X POST "$BASE/login" --data-urlencode "_token=$TOKEN4" --data-urlencode "username=admin" --data-urlencode "password=changed-pass-67890"
 eq "login with changed password" "303" "$CODE"
 JAR="$T/cookies4.txt"
+eq "audit trail records a successful sign-in" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.login' AND result='ok'")"
+
+# 6b. Plugin toggle is audited, and logout is audited.
+req "$JAR" "$BASE/plugins"
+TOKEN="$(token)"
+req "$JAR" -X POST "$BASE/plugins/ssl/disable" --data-urlencode "_token=$TOKEN"
+eq "plugin disable redirects" "303" "$CODE"
+eq "audit trail records plugin disable" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='plugin.disable' AND target='ssl'")"
+req "$JAR" "$BASE/plugins"
+TOKEN="$(token)"
+req "$JAR" -X POST "$BASE/plugins/ssl/enable" --data-urlencode "_token=$TOKEN"
+req "$T/cookies5.txt" "$BASE/login"
+TOKEN5="$(token)"
+req "$T/cookies5.txt" -X POST "$BASE/login" --data-urlencode "_token=$TOKEN5" --data-urlencode "username=admin" --data-urlencode "password=changed-pass-67890"
+req "$T/cookies5.txt" "$BASE/account"
+TOKEN5="$(token)"
+req "$T/cookies5.txt" -X POST "$BASE/logout" --data-urlencode "_token=$TOKEN5"
+eq "logout redirects" "303" "$CODE"
+eq "audit trail records logout" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.logout'")"
 
 # 7. Adminer needs POST + CSRF; GET with a site is refused.
 if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
@@ -217,6 +244,7 @@ if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
     TOKEN="$(token)"
     req "$JAR" -X POST "$BASE/adminer/" --data-urlencode "_token=$TOKEN" --data-urlencode "site=alpha"
     eq "Adminer POST redirects" "303" "$CODE"
+    eq "audit trail records Adminer open" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='adminer.open' AND target='alpha'")"
     ADMINER_NEXT="$BASE/adminer/$LOCATION"
     req "$JAR" "$ADMINER_NEXT"
     eq "Adminer page opens after POST" "200" "$CODE"

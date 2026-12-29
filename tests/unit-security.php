@@ -18,6 +18,7 @@ use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 use SiteAnvil\Support\Redact;
 use SiteAnvil\Support\Release;
+use SiteAnvil\Web\Session;
 
 require dirname(__DIR__) . '/src/autoload.php';
 
@@ -249,6 +250,22 @@ try {
     check('installer copies the runtime whitelist only', str_contains($installer, 'for item in bin src views public plugins sql etc systemd install; do') && !str_contains($installer, 'rsync'));
     check('installer uses the shared release pins', str_contains($installer, 'src/Support/Release.php') && str_contains($installer, 'vendor/adminer'));
     check('installer creates the control-plane certificate', str_contains($installer, 'subjectAltName=DNS:siteanvil.test'));
+
+    // Session idle and absolute time limits.
+    $now = 1_000_000;
+    check('Session allows an active session', !Session::timedOut($now - 60, $now - 60, $now));
+    check('Session ends after the idle limit', Session::timedOut($now - 100, $now - Session::IDLE_SECONDS - 1, $now));
+    check('Session ends after the absolute limit', Session::timedOut($now - Session::ABSOLUTE_SECONDS - 1, $now - 1, $now));
+
+    // Backup limits have safe defaults.
+    $defaults = new Config([]);
+    check('backup max per site default is positive', (int) $defaults->get('backups.max_per_site') > 0);
+    check('backup free space default is positive', (int) $defaults->get('backups.min_free_mb') > 0);
+    check('scan lookup budget is bounded', \SiteAnvil\Repo::MAX_LOOKUPS_PER_SCAN > 0 && \SiteAnvil\Repo::MAX_LOOKUPS_PER_SCAN <= 50);
+    check('audit migration exists', is_file(dirname(__DIR__) . '/sql/010_audit_log.sql'));
+    check('session version migration exists', is_file(dirname(__DIR__) . '/sql/011_session_version.sql'));
+    $installerGrant = (string) file_get_contents(dirname(__DIR__) . '/install/install.sh');
+    check('installer grants audit insert to the web user', str_contains($installerGrant, 'GRANT INSERT ON siteanvil.audit_log'));
 
     // Adminer pins come from Release.
     require_once dirname(__DIR__) . '/plugins/database/Database.php';

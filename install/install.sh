@@ -336,6 +336,7 @@ GRANT INSERT ON siteanvil.jobs TO 'siteanvil'@'localhost';
 GRANT INSERT, UPDATE ON siteanvil.plugins TO 'siteanvil'@'localhost';
 GRANT INSERT ON siteanvil.bulk_runs TO 'siteanvil'@'localhost';
 GRANT INSERT ON siteanvil.bulk_results TO 'siteanvil'@'localhost';
+GRANT INSERT ON siteanvil.audit_log TO 'siteanvil'@'localhost';
 GRANT UPDATE (last_login_at) ON siteanvil.users TO 'siteanvil'@'localhost';
 GRANT SELECT, INSERT, DELETE ON siteanvil.login_attempts TO 'siteanvil'@'localhost';
 FLUSH PRIVILEGES;

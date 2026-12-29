@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiteAnvil\Web;
 
 use PDO;
+use SiteAnvil\Audit;
 use SiteAnvil\Backups;
 use SiteAnvil\Bulk;
 use SiteAnvil\Config;
@@ -38,7 +39,21 @@ final class App
     public function handle(): void
     {
         $this->securityHeaders();
+        Audit::context($this->session->userName() ?? 'anonymous', $this->clientIp());
 
+        try {
+            $this->dispatch();
+        } catch (\RuntimeException $e) {
+            $this->render('notfound', [
+                'title' => 'Action not queued',
+                'errorTitle' => 'Action not queued',
+                'errorMessage' => $e->getMessage(),
+            ], 503);
+        }
+    }
+
+    private function dispatch(): void
+    {
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $path = $this->path();
 
@@ -300,6 +315,7 @@ final class App
         $lock = $this->loginLock($username, 'login');
 
         if ($lock !== null) {
+            Audit::record($this->pdo, 'auth.login', $username, 'blocked', 'too many tries');
             $this->loginForm($lock, 429);
             return;
         }
@@ -311,13 +327,20 @@ final class App
 
         if ($user === null || !$verified) {
             $this->recordFailure($username, 'login');
+            Audit::record($this->pdo, 'auth.login', $username, 'error', 'wrong user name or password');
             $this->loginForm('Wrong user name or password.', 401);
             return;
         }
 
         $this->clearFailures($username, 'login');
         $users->touchLogin((int) $user['id']);
-        $this->session->login((int) $user['id'], (string) $user['username']);
+        $this->session->login(
+            (int) $user['id'],
+            (string) $user['username'],
+            (int) ($user['session_version'] ?? 0)
+        );
+        Audit::context((string) $user['username'], $this->clientIp());
+        Audit::record($this->pdo, 'auth.login', (string) $user['username'], 'ok', 'signed in');
         $this->session->flash('Signed in as ' . $user['username'] . '.', 'ok');
 
         $intended = $this->session->get('intended');
@@ -434,6 +457,7 @@ final class App
             return;
         }
 
+        Audit::record($this->pdo, 'auth.logout', $this->session->userName() ?? 'anonymous', 'ok', 'signed out');
         $this->session->logout();
         header('Location: /login', true, 303);
     }
@@ -446,11 +470,25 @@ final class App
             return null;
         }
 
-        if ((new Users($this->pdo))->findById($id) === null) {
+        if ($this->session->expired()) {
+            Audit::record($this->pdo, 'auth.session_expired', $this->session->userName() ?? '', 'ok', 'session expired');
             $this->session->logout();
 
             return null;
         }
+
+        $user = (new Users($this->pdo))->findById($id);
+
+        if ($user === null || (int) ($user['session_version'] ?? 0) !== $this->session->sessionVersion()) {
+            if ($user !== null) {
+                Audit::record($this->pdo, 'auth.session_revoked', (string) $user['username'], 'ok', 'password changed');
+            }
+            $this->session->logout();
+
+            return null;
+        }
+
+        $this->session->touch();
 
         return $id;
     }
@@ -530,14 +568,16 @@ final class App
         $message = (int) $user['id'] . '|' . (string) $user['username'] . '|' . $hash . '|' . $expires;
         $signature = hash_hmac('sha256', $message, $this->config->secret());
 
-        try {
-            (new JobQueue($this->pdo))->enqueue('set_password', [
+                try {
+            $jobId = (new JobQueue($this->pdo))->enqueue('set_password', [
                 'user_id' => (int) $user['id'],
                 'username' => (string) $user['username'],
                 'password_hash' => $hash,
                 'expires_at' => $expires,
                 'signature' => $signature,
+
             ]);
+            Audit::record($this->pdo, 'auth.password_change', (string) $user['username'], 'queued', 'job #' . $jobId);
         } catch (\Throwable $e) {
             $this->renderAccount(['The password change could not be queued. Try again.'], 500);
             return;
@@ -799,6 +839,7 @@ final class App
         }
 
         PluginManager::setEnabled($id, $enable, $this->pdo);
+        Audit::record($this->pdo, $enable ? 'plugin.enable' : 'plugin.disable', $id, 'ok');
         $this->session->flash("Plugin '{$id}' is " . ($enable ? 'on' : 'off') . '.', 'ok');
         $this->redirect('/plugins');
     }

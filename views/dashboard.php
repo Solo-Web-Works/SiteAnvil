@@ -37,9 +37,9 @@ $activityLabels = [
     'ssl_manage' => 'SSL certificate changed',
     'core_manage' => 'WordPress core update',
     'scan_site' => 'Version scan',
-    'manage_plugin' => 'Plugin action',
-    'manage_theme' => 'Theme action',
-    'item_manage' => 'Plugin or theme action',
+    'plugin_manage' => 'Plugin action',
+    'theme_manage' => 'Theme action',
+    'set_password' => 'Control plane password change',
 ];
 ?>
 <h1>Development sites</h1>
