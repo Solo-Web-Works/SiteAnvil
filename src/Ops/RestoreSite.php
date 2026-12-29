@@ -15,6 +15,7 @@ use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\SiteUser;
 use SiteAnvil\Site\Size;
@@ -41,11 +42,7 @@ final class RestoreSite implements Operation
 
         $pdo = Db::connect($config);
         $instances = new Instances($pdo);
-        $source = $instances->find($slug);
-
-        if ($source === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
+        $source = $instances->findOrFail($slug);
 
         $backup = $this->backupRow(new Backups($pdo), (int) $source['id'], $payload);
         $backup = $this->validateBackupFiles($config, $slug, $backup);
@@ -111,7 +108,7 @@ final class RestoreSite implements Operation
         $id = (int) $source['id'];
         $path = SitePath::resolve($config, $source, false);
         $webroot = dirname($path);
-        $instances->setStatus($id, 'creating');
+        $instances->setStatus($id, Instances::STATUS_CREATING);
 
         try {
             $log->info("Restoring {$slug} from backup #{$backup['id']} (" . basename((string) $backup['files_path']) . ')');
@@ -130,11 +127,11 @@ final class RestoreSite implements Operation
             SitePath::assertTreeSafe($path);
             $this->writeConfig($config, $log, $path, (string) $source['db_name'], (string) $source['db_user'], (string) $source['db_pass']);
             $this->importDatabase($config, $log, $path, (string) $backup['db_path']);
-            Wp::chown($config, $log, $path);
+            SiteFiles::handBack($config, $log, $path, true);
 
-            $instances->setStatus($id, 'running');
+            $instances->setStatus($id, Instances::STATUS_RUNNING);
         } catch (\Throwable $e) {
-            $instances->setStatus($id, 'error', 'Restore failed: ' . Redact::text($e->getMessage()));
+            $instances->setStatus($id, Instances::STATUS_ERROR, 'Restore failed: ' . Redact::text($e->getMessage()));
             throw $e;
         }
 
@@ -211,7 +208,7 @@ final class RestoreSite implements Operation
             $this->importDatabase($config, $log, $path, (string) $backup['db_path']);
             $this->replaceDomain($config, $log, $path, (string) $source['domain'], $domain);
             Meta::write($asSlug, $domain, $php, $dbName, $path);
-            Wp::chown($config, $log, $path);
+            SiteFiles::handBack($config, $log, $path, true);
 
             (new Fpm($config))->install($asSlug, $php, $path, $log);
             (new Apache($config))->install($asSlug, $domain, $path, $php, $log);
@@ -223,7 +220,7 @@ final class RestoreSite implements Operation
             $instances->markRunning($id, $adminUser, $adminEmail, Size::bytes($path));
         } catch (\Throwable $e) {
             $log->error("Restore as {$asSlug} failed: " . Redact::text($e->getMessage()));
-            $this->rollback($config, $log, $instances, $id, $asSlug, $path, $dbName, $php);
+            SiteRollback::run($config, $log, $instances, $id, $asSlug, $path, $dbName, $php);
             throw $e;
         }
 
@@ -376,24 +373,49 @@ final class RestoreSite implements Operation
 
     private function importDatabase(Config $config, Logger $log, string $path, string $dump): void
     {
-        $sql = $dump;
+        if (!str_ends_with($dump, '.gz')) {
+            Wp::run($config, $log, $path, ['db', 'import', $dump, '--quiet'], self::TIMEOUT);
+            $log->info('Imported the database dump');
 
-        if (str_ends_with($dump, '.gz')) {
-            $result = Process::run(['gzip', '-dkf', $dump], null, [], self::TIMEOUT);
+            return;
+        }
 
-            if (!$result->ok()) {
+        // Unpack into a private folder beside the backup, so the shared .sql.gz file is never changed.
+        $dir = dirname($dump) . '/.restore-' . bin2hex(random_bytes(8));
+        $sql = $dir . '/dump.sql';
+        $oldUmask = umask(0077);
+        $made = @mkdir($dir, 0700);
+        $touched = $made && @touch($sql);
+        umask($oldUmask);
+
+        if (!$made || !$touched) {
+            @unlink($sql);
+            @rmdir($dir);
+            throw new \RuntimeException('Cannot create a private folder for the database dump.');
+        }
+
+        @chmod($dir, 0700);
+        @chmod($sql, 0600);
+
+        try {
+            $result = Process::run(['gzip', '-dc', $dump], null, [], self::TIMEOUT, $sql);
+
+            if (!$result->ok() || !is_file($sql)) {
                 throw new \RuntimeException('gunzip failed: ' . Redact::text($result->output()));
             }
 
-            $sql = substr($dump, 0, -3);
-        }
+            // WP-CLI runs as the site user, so give that user the private copy.
+            if (SiteUser::enabled()) {
+                $user = SiteUser::ensure($config, basename(rtrim($path, '/')), $log);
+                @chown($dir, $user);
+                @chown($sql, $user);
+                @chmod($sql, 0600);
+            }
 
-        try {
             Wp::run($config, $log, $path, ['db', 'import', $sql, '--quiet'], self::TIMEOUT);
         } finally {
-            if ($sql !== $dump) {
-                @unlink($sql);
-            }
+            @unlink($sql);
+            @rmdir($dir);
         }
 
         $log->info('Imported the database dump');
@@ -411,61 +433,4 @@ final class RestoreSite implements Operation
         ], self::TIMEOUT);
     }
 
-    /** Best effort: log every failed step, never throw. */
-    private function rollback(
-        Config $config,
-        Logger $log,
-        Instances $instances,
-        int $id,
-        string $slug,
-        string $path,
-        string $dbName,
-        string $php = ''
-    ): void {
-        $log->warn("Rolling back site {$slug}");
-
-        try {
-            (new Apache($config))->remove($slug, $log);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: vhost not removed: ' . Redact::text($e->getMessage()));
-        }
-
-        if ($php !== '') {
-            try {
-                (new Fpm($config))->remove($slug, $php, $log);
-            } catch (\Throwable $e) {
-                $log->warn('Rollback: PHP-FPM pool not removed: ' . Redact::text($e->getMessage()));
-            }
-        }
-
-        try {
-            (new Hosts((string) $config->get('paths.hosts')))->remove($slug);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: hosts line not removed: ' . Redact::text($e->getMessage()));
-        }
-
-        if (is_dir($path) && !is_link($path)) {
-            $result = Process::run(['rm', '-rf', '--', $path], null, [], 300);
-
-            if ($result->ok()) {
-                $log->info("Rollback: removed {$path}");
-            } else {
-                $log->warn('Rollback: files not removed: ' . Redact::text($result->output()));
-            }
-        }
-
-        SiteUser::remove($slug, $log);
-
-        try {
-            Database::drop(Db::admin($config), $dbName, $log);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: database not dropped: ' . Redact::text($e->getMessage()));
-        }
-
-        try {
-            $instances->delete($id);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: instance row not deleted: ' . Redact::text($e->getMessage()));
-        }
-    }
 }

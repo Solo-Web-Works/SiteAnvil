@@ -63,25 +63,35 @@ final class CertStore
         }
 
         $days = max(1, (int) $config->get('ssl.days', 825));
+        $token = bin2hex(random_bytes(6));
+        $tmpCert = $dir . '/.cert-' . $token . '.pem';
+        $tmpKey = $dir . '/.key-' . $token . '.pem';
         $command = [
             $openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256',
             '-days', (string) $days,
-            '-keyout', $key,
-            '-out', $cert,
+            '-keyout', $tmpKey,
+            '-out', $tmpCert,
             '-subj', '/CN=' . $domain,
             '-addext', 'subjectAltName=DNS:' . $domain,
         ];
 
         $result = Process::run($command, null, [], 60);
 
-        if (!$result->ok() || !is_file($cert) || !is_file($key)) {
-            @unlink($cert);
-            @unlink($key);
+        if (!$result->ok() || !is_file($tmpCert) || !is_file($tmpKey)) {
+            @unlink($tmpCert);
+            @unlink($tmpKey);
             throw new \RuntimeException('Could not create the SSL certificate: ' . $result->output());
         }
 
-        @chmod($key, 0600);
-        @chmod($cert, 0644);
+        @chmod($tmpKey, 0600);
+        @chmod($tmpCert, 0644);
+
+        // Move the new files into place only after openssl has made both of them.
+        if (!@rename($tmpKey, $key) || !@rename($tmpCert, $cert)) {
+            @unlink($tmpCert);
+            @unlink($tmpKey);
+            throw new \RuntimeException("Cannot save the SSL files in {$dir}.");
+        }
 
         $issued = date('Y-m-d H:i:s');
         $expires = date('Y-m-d H:i:s', time() + $days * 86400);

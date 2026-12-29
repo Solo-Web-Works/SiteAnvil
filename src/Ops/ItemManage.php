@@ -9,10 +9,12 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Text;
 
 /**
  * Runs one plugin or theme action for one site, item by item.
@@ -42,17 +44,8 @@ abstract class ItemManage implements Operation
         }
 
         $pdo = Db::connect($config);
-        $instance = (new Instances($pdo))->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
-
-        if ((string) $instance['status'] !== 'running') {
-            throw new \RuntimeException(
-                "Site '{$slug}' is not running (status: " . (string) $instance['status'] . ').'
-            );
-        }
+        $instance = (new Instances($pdo))->findOrFail($slug);
+        Instances::assertRunning($instance);
 
         $path = SitePath::resolve($config, $instance);
 
@@ -76,7 +69,7 @@ abstract class ItemManage implements Operation
                 $bulk->setOutcome($runId, $slug, $item, 'ok', null);
                 $log->info("{$kind} {$item}: {$action} ok");
             } catch (\Throwable $e) {
-                $message = self::shorten($e->getMessage());
+                $message = Text::shorten($e->getMessage());
                 $failed[$item] = $message;
                 $bulk->setOutcome($runId, $slug, $item, 'error', $message);
                 $log->error("{$kind} {$item}: {$action} failed: {$message}");
@@ -84,11 +77,7 @@ abstract class ItemManage implements Operation
         }
 
         // Keep the site files readable for the web server group and closed to other users.
-        try {
-            Wp::chown($config, $log, $path);
-        } catch (\Throwable $e) {
-            $log->warn('Could not give the site files to the web user: ' . $e->getMessage());
-        }
+        SiteFiles::handBack($config, $log, $path);
 
         try {
             Size::refresh(new Instances($pdo), $instance, $log, true);
@@ -115,12 +104,5 @@ abstract class ItemManage implements Operation
             'failed' => [],
             'run_id' => $runId,
         ];
-    }
-
-    private static function shorten(string $message): string
-    {
-        $message = trim(preg_replace('/\s+/', ' ', $message) ?? $message);
-
-        return strlen($message) > 400 ? substr($message, 0, 400) . '...' : $message;
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SiteAnvil\Ops;
 
+use SiteAnvil\JobTypes;
 use SiteAnvil\Plugins\PluginManager;
 
 /**
@@ -14,18 +15,18 @@ final class Registry
 {
     /** @var array<string, class-string<Operation>> */
     public const ALLOWED = [
-        'ping' => Ping::class,
-        'create_site' => CreateSite::class,
-        'delete_site' => DeleteSite::class,
-        'backup_site' => BackupSite::class,
-        'restore_site' => RestoreSite::class,
-        'plugin_manage' => ManagePlugin::class,
-        'theme_manage' => ManageTheme::class,
-        'scan_site' => ScanSite::class,
-        'site_state' => SiteState::class,
-        'site_php' => SitePhp::class,
-        'measure_site' => MeasureSite::class,
-        'set_password' => SetPassword::class,
+        JobTypes::PING => Ping::class,
+        JobTypes::CREATE_SITE => CreateSite::class,
+        JobTypes::DELETE_SITE => DeleteSite::class,
+        JobTypes::BACKUP_SITE => BackupSite::class,
+        JobTypes::RESTORE_SITE => RestoreSite::class,
+        JobTypes::PLUGIN_MANAGE => ManagePlugin::class,
+        JobTypes::THEME_MANAGE => ManageTheme::class,
+        JobTypes::SCAN_SITE => ScanSite::class,
+        JobTypes::SITE_STATE => SiteState::class,
+        JobTypes::SITE_PHP => SitePhp::class,
+        JobTypes::MEASURE_SITE => MeasureSite::class,
+        JobTypes::SET_PASSWORD => SetPassword::class,
     ];
 
     /** @return array<string, class-string<Operation>> */
@@ -40,7 +41,12 @@ final class Registry
         return array_keys(self::all());
     }
 
-    public static function make(string $name): Operation
+    /**
+     * Make the operation for a job type after the shared payload shape check.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function make(string $name, array $payload = []): Operation
     {
         $allowed = self::all();
 
@@ -50,6 +56,7 @@ final class Registry
             );
         }
 
+        Payload::guard($name, $payload);
         $class = $allowed[$name];
 
         return new $class();

@@ -26,21 +26,7 @@ foreach ($points as $i => $point) {
 
 $area = $points === [] ? '' : $line . ' L' . ($width - $pad) . ' ' . ($height - $pad) . ' L' . $pad . ' ' . ($height - $pad) . ' Z';
 
-$activityLabels = [
-    'create_site' => 'Site created',
-    'delete_site' => 'Site deleted',
-    'site_state' => 'Site state changed',
-    'site_php' => 'PHP settings saved',
-    'backup_site' => 'Backup finished',
-    'restore_site' => 'Site restored',
-    'measure_site' => 'Size measured',
-    'ssl_manage' => 'SSL certificate changed',
-    'core_manage' => 'WordPress core update',
-    'scan_site' => 'Version scan',
-    'plugin_manage' => 'Plugin action',
-    'theme_manage' => 'Theme action',
-    'set_password' => 'Control plane password change',
-];
+
 ?>
 <h1>Development sites</h1>
 
@@ -103,7 +89,7 @@ $activityLabels = [
                 $type = (string) $job['type'];
                 $payload = json_decode((string) ($job['payload'] ?? ''), true);
                 $slug = is_array($payload) ? (string) ($payload['slug'] ?? '') : '';
-                $label = $activityLabels[$type] ?? ucfirst(str_replace('_', ' ', $type));
+                $label = \SiteAnvil\JobTypes::label($type);
                 $status = (string) $job['status'];
             ?>
             <li>

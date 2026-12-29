@@ -8,16 +8,26 @@ declare(strict_types=1);
  */
 
 use SiteAnvil\Config;
+use SiteAnvil\Instances;
+use SiteAnvil\JobTypes;
+use SiteAnvil\Ops\Payload;
+use SiteAnvil\Ops\Registry;
+use SiteAnvil\Ops\SiteRollback;
+use SiteAnvil\Plugins\PluginCli;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\SiteUser;
 use SiteAnvil\Site\Wp;
+use SiteAnvil\Support\AtomicFile;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 use SiteAnvil\Support\Redact;
 use SiteAnvil\Support\Release;
+use SiteAnvil\Support\Retention;
+use SiteAnvil\Support\Text;
 use SiteAnvil\Web\Session;
 
 require dirname(__DIR__) . '/src/autoload.php';
@@ -265,33 +275,163 @@ try {
     check('backup free space default is positive', (int) $defaults->get('backups.min_free_mb') > 0);
     check('scan lookup budget is bounded', \SiteAnvil\Repo::MAX_LOOKUPS_PER_SCAN > 0 && \SiteAnvil\Repo::MAX_LOOKUPS_PER_SCAN <= 50);
     check('audit migration exists', is_file(dirname(__DIR__) . '/sql/010_audit_log.sql'));
+    check('audit table is dropped by a migration', is_file(dirname(__DIR__) . '/sql/013_drop_audit_table.sql'));
     check('session version migration exists', is_file(dirname(__DIR__) . '/sql/011_session_version.sql'));
     $installerGrant = (string) file_get_contents(dirname(__DIR__) . '/install/install.sh');
-    check('installer grants audit insert to the web user', str_contains($installerGrant, 'GRANT INSERT ON siteanvil.audit_log'));
+    check('installer no longer grants audit rows to the web database user', !str_contains($installerGrant, 'GRANT INSERT ON siteanvil.audit_log'));
+    check(
+        'installer creates the audit log file for appends by root and the web user',
+        str_contains($installerGrant, 'touch "$LOG_DIR/audit.log"')
+            && str_contains($installerGrant, 'chown root:www-data "$LOG_DIR/audit.log"')
+            && str_contains($installerGrant, 'chmod 0660 "$LOG_DIR/audit.log"')
+    );
+    $auditSource = (string) file_get_contents(dirname(__DIR__) . '/src/Audit.php');
+    check(
+        'Audit writes locked JSON lines, not database rows',
+        !str_contains($auditSource, 'INSERT INTO audit_log')
+            && str_contains($auditSource, 'json_encode(')
+            && str_contains($auditSource, 'flock(')
+    );
+    new Config(['paths' => ['logs' => $tmp . '/audit-logs']]);
+    \SiteAnvil\Audit::context('tester', '127.0.0.1');
+    \SiteAnvil\Audit::record('unit.check', 'target', 'ok', "line one\nline two");
+    $auditRows = is_file($tmp . '/audit-logs/audit.log') ? file($tmp . '/audit-logs/audit.log', FILE_IGNORE_NEW_LINES) : [];
+    $auditRow = $auditRows === [] ? [] : json_decode((string) $auditRows[0], true);
+    check(
+        'Audit appends one JSON line with actor, ip, action, target, result and detail',
+        is_array($auditRow)
+            && ($auditRow['actor'] ?? '') === 'tester'
+            && ($auditRow['ip'] ?? '') === '127.0.0.1'
+            && ($auditRow['action'] ?? '') === 'unit.check'
+            && ($auditRow['target'] ?? '') === 'target'
+            && ($auditRow['result'] ?? '') === 'ok'
+            && ($auditRow['detail'] ?? '') === 'line one line two'
+    );
 
-    // Config example keeps the same keys as the defaults.
+    // Config example sets only the required values; all other keys come from Config::DEFAULTS.
     $example = require dirname(__DIR__) . '/config/config.example.php';
     $configDefaults = new Config([]);
     $drift = [];
 
-    foreach (['db', 'paths', 'web', 'owner', 'sites', 'backups', 'fpm', 'ssl', 'app'] as $section) {
-        $values = is_array($example[$section] ?? null) ? $example[$section] : [];
-        $defaultsSection = is_array($configDefaults->get($section)) ? $configDefaults->get($section) : [];
+    foreach ($example as $section => $values) {
+        if (!is_array($values) || !is_array($configDefaults->get($section, null))) {
+            $drift[] = (string) $section;
+            continue;
+        }
 
         foreach (array_keys($values) as $key) {
             if ($configDefaults->get($section . '.' . $key, '__missing__') === '__missing__') {
                 $drift[] = $section . '.' . $key;
             }
         }
-
-        foreach (array_keys($defaultsSection) as $key) {
-            if (!array_key_exists($key, $values)) {
-                $drift[] = $section . '.' . $key;
-            }
-        }
     }
 
-    check('config example keys match the defaults', $drift === []);
+    check('config example sets only keys that have defaults', $drift === []);
+    check(
+        'config example has only the two placeholders',
+        array_keys($example) === ['db', 'app']
+            && array_keys($example['db'] ?? []) === ['pass']
+            && array_keys($example['app'] ?? []) === ['secret']
+    );
+    $merged = new Config($example);
+    check(
+        'config example keeps the built-in defaults',
+        $merged->get('paths.webroot') === '/var/www/html' && $merged->get('sites.php_version') === '8.5'
+    );
+
+    // AtomicFile replaces a file or a symlink in one move and sets its mode.
+    $atomicDir = $tmp . '/atomic';
+    mkdir($atomicDir, 0750, true);
+    $atomicTarget = $atomicDir . '/target.txt';
+    file_put_contents($atomicTarget, 'keep');
+    $atomicLink = $atomicDir . '/link.txt';
+    symlink($atomicTarget, $atomicLink);
+    AtomicFile::write($atomicLink, 'new-value', 0600);
+    check(
+        'AtomicFile replaces the link and keeps the target',
+        is_file($atomicLink) && !is_link($atomicLink)
+            && file_get_contents($atomicLink) === 'new-value'
+            && file_get_contents($atomicTarget) === 'keep'
+    );
+    check('AtomicFile sets the requested mode', (fileperms($atomicLink) & 0777) === 0600);
+    $atomicPlain = $atomicDir . '/plain.conf';
+    AtomicFile::write($atomicPlain, "first\n", 0640);
+    AtomicFile::write($atomicPlain, "second\n", 0640);
+    check(
+        'AtomicFile replaces the whole file',
+        file_get_contents($atomicPlain) === "second\n" && (fileperms($atomicPlain) & 0777) === 0640
+    );
+    check('AtomicFile leaves no temporary files', glob($atomicDir . '/.*.tmp-*') === []);
+    AtomicFile::restore($atomicPlain, null, 0640);
+    check('AtomicFile restore removes a new file', !file_exists($atomicPlain));
+    AtomicFile::write($atomicPlain, 'keep-old', 0640);
+    AtomicFile::restore($atomicPlain, 'old', 0640);
+    check('AtomicFile restore puts old contents back', file_get_contents($atomicPlain) === 'old');
+
+    // Shared site guards replace repeated messages in operations and plugins.
+    check('idle site accepted as running', !throws(static fn () => Instances::assertIdle(['slug' => 'blog', 'status' => 'running'])));
+    check('idle site accepted as stopped', !throws(static fn () => Instances::assertIdle(['slug' => 'blog', 'status' => 'stopped'])));
+    $busyMessage = '';
+    try {
+        Instances::assertIdle(['slug' => 'blog', 'status' => 'creating']);
+    } catch (\RuntimeException $e) {
+        $busyMessage = $e->getMessage();
+    }
+    check('busy site is refused with the shared message', $busyMessage === "Site 'blog' is busy (status: creating). Wait for the current job to end.");
+    $notRunningMessage = '';
+    try {
+        Instances::assertRunning(['slug' => 'blog', 'status' => 'stopped']);
+    } catch (\RuntimeException $e) {
+        $notRunningMessage = $e->getMessage();
+    }
+    check('stopped site is refused for running-only work', $notRunningMessage === "Site 'blog' is not running (status: stopped).");
+    check('Instances has the shared site finder', method_exists(Instances::class, 'findOrFail'));
+
+    $opsRepeats = [];
+    foreach (glob(dirname(__DIR__) . '/src/Ops/*.php') ?: [] as $opFile) {
+        $opSource = (string) file_get_contents($opFile);
+        if (str_contains($opSource, 'is not managed by siteanvil') || str_contains($opSource, 'is busy (status:')) {
+            $opsRepeats[] = basename($opFile);
+        }
+    }
+    check('operations use the shared site guards', $opsRepeats === []);
+
+    // Shared job waiter and atomic write helpers replace local copies.
+    $coreSource = (string) file_get_contents(dirname(__DIR__) . '/plugins/core/Core.php');
+    $sslSource = (string) file_get_contents(dirname(__DIR__) . '/plugins/ssl/Ssl.php');
+    $kernelSource = (string) file_get_contents(dirname(__DIR__) . '/src/Cli/Kernel.php');
+    check(
+        'CLI and plugins use the shared job waiter',
+        str_contains($coreSource, 'JobWaiter::wait') && str_contains($sslSource, 'JobWaiter::wait')
+            && str_contains($kernelSource, 'JobWaiter::wait')
+            && !str_contains($kernelSource, 'function waitForJob')
+            && !str_contains($coreSource, 'function wait(') && !str_contains($sslSource, 'function wait(')
+    );
+    $apacheSource = (string) file_get_contents(dirname(__DIR__) . '/src/Site/Apache.php');
+    $fpmSource = (string) file_get_contents(dirname(__DIR__) . '/src/Site/Fpm.php');
+    $metaSource = (string) file_get_contents(dirname(__DIR__) . '/src/Site/Meta.php');
+    check(
+        'vhost, pool and metadata writes are atomic',
+        str_contains($apacheSource, 'AtomicFile::write') && str_contains($apacheSource, 'AtomicFile::restore')
+            && str_contains($fpmSource, 'AtomicFile::write') && str_contains($fpmSource, 'AtomicFile::restore')
+            && str_contains($metaSource, 'AtomicFile::write')
+    );
+    $restoreSource = (string) file_get_contents(dirname(__DIR__) . '/src/Ops/RestoreSite.php');
+    $backupSource = (string) file_get_contents(dirname(__DIR__) . '/src/Ops/BackupSite.php');
+    $processSource = (string) file_get_contents(dirname(__DIR__) . '/src/Support/Process.php');
+    check(
+        'restore unpacks into a private folder, not beside the backup',
+        str_contains($restoreSource, "'gzip', '-dc'") && !str_contains($restoreSource, "'-dkf'")
+    );
+    check(
+        'backup removes files after a failed step',
+        str_contains($backupSource, '@unlink($dump);') && str_contains($backupSource, '@unlink($target);')
+    );
+    check(
+        'Process docs describe the real limits',
+        !str_contains($processSource, 'shell injection is not possible')
+            && str_contains($processSource, 'does not make the command safe')
+    );
 
     // A broken plugin hook must not stop doctor checks.
     $brokenDir = dirname(__DIR__) . '/plugins/zzboundary';
@@ -378,6 +518,128 @@ try {
     check('Adminer hash constant matches Release', \SiteAnvil\Plugins\Database\Database::ADMINER_SHA256 === Release::ADMINER_SHA256);
     check('Adminer version constant matches Release', \SiteAnvil\Plugins\Database\Database::ADMINER_VERSION === Release::ADMINER_VERSION);
     check('Adminer plugin points at vendor/adminer', str_contains(\SiteAnvil\Plugins\Database\Database::adminerFile(), '/vendor/adminer/adminer-' . Release::ADMINER_VERSION . '.php'));
+    $adminerSource = (string) file_get_contents(dirname(__DIR__) . '/public/adminer/index.php');
+    check(
+        'Adminer open is rate limited by user and IP',
+        str_contains($adminerSource, 'login_attempts')
+            && str_contains($adminerSource, 'too many opens')
+            && str_contains($adminerSource, '$recent >= 30')
+    );
+
+    // Job type and status constants share one source with the allowlist and labels.
+    $coreTypes = [
+        JobTypes::PING, JobTypes::CREATE_SITE, JobTypes::DELETE_SITE, JobTypes::BACKUP_SITE,
+        JobTypes::RESTORE_SITE, JobTypes::PLUGIN_MANAGE, JobTypes::THEME_MANAGE, JobTypes::SCAN_SITE,
+        JobTypes::SITE_STATE, JobTypes::SITE_PHP, JobTypes::MEASURE_SITE, JobTypes::SET_PASSWORD,
+    ];
+    $registryKeys = array_keys(Registry::ALLOWED);
+    sort($coreTypes);
+    sort($registryKeys);
+    check('job type constants match the operation allowlist', $coreTypes === $registryKeys);
+    check(
+        'job labels cover core and plugin types',
+        JobTypes::label(JobTypes::CREATE_SITE) === 'Site created'
+            && JobTypes::label(JobTypes::CORE_MANAGE) === 'WordPress core update'
+            && JobTypes::label(JobTypes::SSL_MANAGE) === 'SSL certificate changed'
+    );
+    check(
+        'job status helpers use the central statuses',
+        JobTypes::isActive('queued') && JobTypes::isActive('running') && !JobTypes::isActive('ok')
+            && JobTypes::isFinished('ok') && JobTypes::isFinished('error') && !JobTypes::isFinished('running')
+    );
+    check(
+        'dashboard view uses the central job labels',
+        str_contains((string) file_get_contents(dirname(__DIR__) . '/views/dashboard.php'), 'JobTypes::label')
+    );
+
+    // The shared payload guard runs in Registry::make before any operation.
+    check(
+        'payload guard accepts a normal operation payload',
+        !throws(static fn () => Payload::guard(JobTypes::CREATE_SITE, ['slug' => 'blog', 'plugins' => ['akismet'], 'admin_user' => 'admin']))
+    );
+    check(
+        'payload guard rejects control characters',
+        throws(static fn () => Payload::guard(JobTypes::CREATE_SITE, ['slug' => "blog\nuser"]))
+    );
+    check(
+        'payload guard rejects a long string',
+        throws(static fn () => Payload::guard(JobTypes::PING, ['message' => str_repeat('a', 2000)]))
+    );
+    check(
+        'payload guard rejects deep nesting',
+        throws(static fn () => Payload::guard(JobTypes::PING, ['message' => [['a' => ['b' => 'c']]]]))
+    );
+    check(
+        'Registry::make runs the shared payload guard',
+        throws(static fn () => Registry::make(JobTypes::PING, ['message' => "bad\n"]))
+    );
+
+    // One rollback helper and one ownership rule for operations and plugins.
+    $createSource = (string) file_get_contents(dirname(__DIR__) . '/src/Ops/CreateSite.php');
+    $restoreSourceAll = (string) file_get_contents(dirname(__DIR__) . '/src/Ops/RestoreSite.php');
+    check(
+        'create and restore share one rollback helper',
+        !str_contains($createSource, 'function rollback(')
+            && !str_contains($restoreSourceAll, 'function rollback(')
+            && str_contains($createSource, 'SiteRollback::run(')
+            && str_contains($restoreSourceAll, 'SiteRollback::run(')
+            && method_exists(SiteRollback::class, 'run')
+    );
+    $chownRepeats = [];
+    $opFiles = array_merge(glob(dirname(__DIR__) . '/src/Ops/*.php') ?: [], glob(dirname(__DIR__) . '/plugins/*/Ops/*.php') ?: []);
+    foreach ($opFiles as $opFile) {
+        if (str_contains((string) file_get_contents($opFile), 'Wp::chown(')) {
+            $chownRepeats[] = basename($opFile);
+        }
+    }
+    check('operations do not call Wp::chown directly', $chownRepeats === [] && method_exists(SiteFiles::class, 'handBack'));
+
+    // Shared text shortener and retention cutoff.
+    check(
+        'Text::shorten collapses space and cuts long text',
+        Text::shorten("a\n  b") === 'a b' && Text::shorten('abcdef', 3) === 'abc...'
+    );
+    check(
+        'operations share the text shortener',
+        !str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Ops/SiteState.php'), 'function shorten(')
+            && !str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Ops/ItemManage.php'), 'function shorten(')
+    );
+    $retentionConfig = new Config(['backups' => ['retention_days' => 3]]);
+    check('Retention uses the configured days', Retention::days($retentionConfig) === 3);
+    check('Retention falls back to the default for a bad value', Retention::days(new Config(['backups' => ['retention_days' => 0]])) === Retention::DEFAULT_DAYS);
+    check('Retention cutoff is in Unix time', abs((time() - Retention::cutoff($retentionConfig)) - 3 * 86400) <= 2);
+    check(
+        'site and state pruners share one cutoff',
+        str_contains((string) file_get_contents(dirname(__DIR__) . '/src/Backups.php'), 'Retention::cutoff($config)')
+            && str_contains((string) file_get_contents(dirname(__DIR__) . '/src/StateBackup.php'), 'Retention::cutoff($config)')
+    );
+
+    // Shared plugin CLI parser and Inventory row mapping.
+    check(
+        'plugin CLI parser handles an action, site and no-wait flag',
+        PluginCli::parse(['--no-wait', 'enable', 'blog'], ['enable', 'disable'], 'SSL', 'ssl enable blog')
+            === ['action' => 'enable', 'slug' => 'blog', 'no_wait' => true]
+    );
+    check(
+        'plugin CLI parser rejects a bad action, option and extra argument',
+        throws(static fn () => PluginCli::parse(['bogus', 'blog'], ['enable'], 'SSL', 'ssl enable blog'))
+            && throws(static fn () => PluginCli::parse(['--bad'], ['enable'], 'SSL', 'ssl enable blog'))
+            && throws(static fn () => PluginCli::parse(['a', 'b', 'c'], ['enable'], 'SSL', 'ssl enable blog'))
+    );
+    check(
+        'plugin CLI single slug parser rejects extra input',
+        PluginCli::singleSlug(['blog']) === 'blog' && throws(static fn () => PluginCli::singleSlug(['a', 'b']))
+    );
+    check(
+        'plugins share the CLI parser',
+        str_contains((string) file_get_contents(dirname(__DIR__) . '/plugins/core/Core.php'), 'PluginCli::parse(')
+            && str_contains((string) file_get_contents(dirname(__DIR__) . '/plugins/ssl/Ssl.php'), 'PluginCli::parse(')
+            && str_contains((string) file_get_contents(dirname(__DIR__) . '/plugins/database/Database.php'), 'PluginCli::singleSlug(')
+    );
+    check(
+        'Inventory has one row mapping helper',
+        substr_count((string) file_get_contents(dirname(__DIR__) . '/src/Inventory.php'), 'self::rowValues($row)') === 2
+    );
 } finally {
     removeTree($tmp);
     removeTree(dirname(__DIR__) . '/plugins/zzboundary');

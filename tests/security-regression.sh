@@ -92,6 +92,26 @@ has() { printf '%s' "$3" | grep -qF -- "$2" && pass "$1" || fail "$1"; }
 hasnt() { printf '%s' "$3" | grep -qF -- "$2" && fail "$1" || pass "$1"; }
 eq() { [ "$2" = "$3" ] && pass "$1" || fail "$1 (want '$3', got '$2')"; }
 hasre() { printf '%s' "$3" | grep -qE -- "$2" && pass "$1" || fail "$1"; }
+audit_count() {
+    php -r '
+        $file = $argv[1];
+        $want = array_slice($argv, 2);
+        if (!is_file($file)) { echo 0; exit; }
+        $n = 0;
+        foreach (file($file, FILE_IGNORE_NEW_LINES) as $line) {
+            $row = json_decode($line, true);
+            if (!is_array($row)) { continue; }
+            $ok = true;
+            foreach ($want as $pair) {
+                [$k, $v] = explode("=", $pair, 2);
+                if ((string) ($row[$k] ?? "") !== $v) { $ok = false; break; }
+            }
+            if ($ok) { $n++; }
+        }
+        echo $n;
+    ' "$T/logs/audit.log" "$@"
+}
+audit_seen() { [ "$(audit_count "$@")" -gt 0 ] && echo 1 || echo 0; }
 
 # --- Migration defaults and fail-closed plugin check
 php bin/siteanvil db:migrate > "$T/migrate.out" 2>&1
@@ -267,17 +287,19 @@ eq "backup over the per-site limit fails" "1" "$RC"
 has "backup limit error names the maximum" "maximum number of backups" "$OUT"
 $MD "DELETE FROM backups WHERE label='quota-dummy'"
 
-# --- Audit trail rows from CLI and worker
-$MD "DELETE FROM audit_log"
+# --- Audit trail lines in the append-only file, outside the state database
+eq "audit table is dropped from the state database" "0" "$($MD "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='siteanvil' AND table_name='audit_log'")"
+rm -f "$T/logs/audit.log"
 php bin/siteanvil user:create audituser --password=audit-pass-12345 > "$T/audit-user.out" 2>&1
-eq "user:create writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.create' AND target='audituser' AND actor='cli'")"
+eq "user:create writes an audit line" "1" "$(audit_seen action=user.create target=audituser actor=cli)"
 php bin/siteanvil user:passwd audituser --password=audit-pass-67890 > "$T/audit-passwd.out" 2>&1
-eq "user:passwd writes an audit row" "1" "$($MD "SELECT COUNT(*) FROM audit_log WHERE action='user.password' AND target='audituser'")"
+eq "user:passwd writes an audit line" "1" "$(audit_seen action=user.password target=audituser)"
 eq "user:passwd increases session_version" "1" "$($MD "SELECT session_version FROM users WHERE username='audituser'")"
 OUT="$(php bin/siteanvil backup blog 2>&1)"; RC=$?
 eq "backup works again after quota rows are removed" "0" "$RC"
-eq "worker writes job result audit rows" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='job.ok' AND actor='worker'")"
-eq "job enqueue writes audit rows" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='job.enqueue'")"
+eq "worker writes job result audit lines" "1" "$(audit_seen action=job.ok actor=worker)"
+eq "job enqueue writes audit lines" "1" "$(audit_seen action=job.enqueue)"
+[ -f "$T/logs/audit.log" ] && [ "$(stat -c %a "$T/logs/audit.log")" = "640" ] && pass "audit file is not world readable" || fail "audit file is not world readable"
 
 # --- Hosts marker boundary on delete
 printf '127.0.0.1 old.test # siteanvil:blog-old\n' >> "$T/hosts"

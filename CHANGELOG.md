@@ -1,5 +1,86 @@
 # Changelog
 
+## 2026-12-29 — Maintainability stage 8 (remaining partial fixes)
+
+This stage closes the partial findings from `notes/audit-results.md`: N-08 (audit log outside the state database), N-09 (Adminer open rate limit), R-02 (central payload guard), R-04 (one chown rule), R-06 (central job type and status constants), R-09 (one rollback helper) and R-10 (shared shortener, plugin CLI parser, inventory mapping and retention cutoff). R-05 and S3-08 stay partial by design (plugin manifest cache and auto-discovery). No new runtime dependency was added.
+
+### Added files
+
+| File | Change |
+|---|---|
+| `src/Audit.php` | Rewritten: appends one JSON line per record to `paths.logs/audit.log` with `flock()` and mode `0640`/`0660`; no database writes. `record()` no longer takes a PDO. |
+| `src/JobTypes.php` | Central job type names, job status names, active/finished helpers and dashboard labels. |
+| `src/Ops/Payload.php` | Central job payload shape guard: key names, string size, control characters, nesting, item count and total size. |
+| `src/Ops/SiteRollback.php` | One best-effort rollback helper for a failed site create or restore-as-new. |
+| `src/Site/SiteFiles.php` | One ownership rule (`handBack()`) for site folders after a root step. |
+| `src/Support/Text.php` | Shared one-line text shortener. |
+| `src/Support/Retention.php` | Shared retention days and Unix-time cutoff for site and state backups. |
+| `src/Plugins/PluginCli.php` | Shared plugin CLI argument parser and error output. |
+| `sql/013_drop_audit_table.sql` | Drops the old `audit_log` state-database table. |
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `src/Config.php` | Points `Audit` at `paths.logs/audit.log` on load; uses `Retention::DEFAULT_DAYS`. |
+| `src/JobQueue.php`, `src/Worker.php`, `src/Inventory.php`, `src/Bulk.php`, `views/dashboard.php` | Use `JobTypes` constants and the central label helper. `JobQueue` binds job statuses as parameters. `Worker` calls `Registry::make($type, $payload)` so the payload guard runs. |
+| `src/Ops/Registry.php` | Uses `JobTypes` keys and runs `Payload::guard()` before making an operation. |
+| `src/Web/App.php`, `src/Cli/Kernel.php`, `src/Cli/JobWaiter.php`, `public/adminer/index.php` | Use `JobTypes` type and status constants, the new `Audit::record()` signature, and `Instances` status constants where applicable. Adminer auto-login is limited to 30 opens per user and IP in 5 minutes. |
+| `src/Instances.php` | Adds instance status constants and binds the status in insert/start queries. |
+| `src/Ops/CreateSite.php`, `src/Ops/RestoreSite.php` | Use `SiteRollback::run()` and `SiteFiles::handBack()`; duplicate rollback methods removed. |
+| `src/Ops/ItemManage.php`, `src/Ops/ScanSite.php`, `src/Ops/SiteState.php`, `plugins/core/Ops/CoreManage.php` | Use `SiteFiles::handBack()` and `Text::shorten()`. |
+| `src/Backups.php`, `src/StateBackup.php` | Use `Retention::cutoff()`; site backups compare the row timestamp in Unix time, the same as state backup files. |
+| `src/Inventory.php` | One `rowValues()` mapping for both grouped views; `JobTypes` in pending queries. |
+| `plugins/core/Core.php`, `plugins/ssl/Ssl.php`, `plugins/database/Database.php` | Use `PluginCli` for arguments and error output; core and SSL use `JobTypes` names. |
+| `install/install.sh` | Creates `audit.log` as `root:www-data` mode `0660` without truncating it on rerun; removes the `audit_log` INSERT grant. |
+| `tests/unit-security.php` | 27 new checks: audit file format and installer settings, Adminer throttle, job constants, payload guard, shared rollback/ownership helpers, text shortener, retention cutoff, plugin CLI parser and inventory mapping; updated audit checks. |
+| `tests/security-regression.sh`, `tests/web-security.sh` | Audit checks read JSON lines from the log file; regression checks the `audit_log` table is gone and the file mode. |
+| `README.md` | Documents the audit file, the Adminer open limit and the updated test descriptions. |
+| `notes/audit-results.md` | Updates N-08, N-09, R-02, R-04, R-06, R-09, R-10 and the test counts. |
+
+### Tests
+
+`php tests/unit-security.php` (156 passed), `php tests/license-check.php` (63 passed), `bash tests/security-regression.sh` (101 passed), `bash tests/web-security.sh` (68 passed).
+
+## 2026-12-29 — Maintainability stage 7 (atomic writes, cleanup, shared helpers)
+
+This stage closes the remaining maintainability items from `notes/audit-results.md`: R-07 (one source of config defaults), R-09 (atomic config writes and failure cleanup), parts of R-10 (shared site guards and job waiter) and R-02 (shared site entry guards), plus the last stale comment. No new runtime dependency was added.
+
+### Added files
+
+| File | Change |
+|---|---|
+| `src/Support/AtomicFile.php` | Writes a file through a temporary file in the same folder, then renames it into place. Sets the file mode and replaces a symbolic link without following it. `restore()` puts the old file back or removes a new file when a config test fails. |
+| `src/Cli/JobWaiter.php` | One job wait loop (status, error and log tail) shared by the CLI and plugin commands. |
+
+### Changed files
+
+| File | Change |
+|---|---|
+| `src/Instances.php` | Adds `findOrFail()`, `assertIdle()` and `assertRunning()` with the shared site error messages. |
+| `src/Ops/DeleteSite.php`, `MeasureSite.php`, `RestoreSite.php`, `SiteState.php`, `SitePhp.php`, `ScanSite.php`, `ItemManage.php`, `BackupSite.php` | Use the shared site finder and status guards. |
+| `src/Bulk.php`, `src/Inventory.php`, `plugins/core/Core.php`, `plugins/core/Ops/CoreManage.php`, `plugins/ssl/Ssl.php`, `plugins/ssl/Ops/SslManage.php` | Use the shared site finder, status guards and job waiter. |
+| `src/Cli/Kernel.php` | Uses `JobWaiter` for waiting and log tails; uses `findOrFail()` for backup lists. |
+| `src/Ops/RestoreSite.php` | Unpacks the database dump into a private temporary folder beside the backup, gives the copy to the site user, and removes it in `finally`. The shared `.sql.gz` file is never changed. |
+| `src/Ops/BackupSite.php` | Removes partial dump, gzip and tar files when a step fails, and removes the dump if packing fails, so no orphan file is left. |
+| `src/Site/Apache.php`, `src/Site/Fpm.php`, `src/Site/Meta.php` | Use `AtomicFile` for vhost, pool and metadata writes and for config-test rollback. |
+| `plugins/ssl/CertStore.php` | Creates the certificate and key in temporary files, sets their modes, then renames them into place. A failed run keeps the old certificate. |
+| `plugins/ssl/Ops/SslManage.php` | Restores the old certificate and key through `AtomicFile` with their original modes (0644 and 0600). |
+| `config/config.example.php` | Keeps only the `db.pass` and `app.secret` placeholders. All other keys come from `Config::DEFAULTS`. |
+| `src/Support/Process.php` | Corrects the class comment: no shell is used, but commands can still run site code, inherit the caller environment and produce sensitive output. |
+| `tests/unit-security.php` | Adds 19 checks: atomic writes and symlink replacement, shared site guards, shared job waiter, restore/backup cleanup, config defaults and Process docs. |
+| `README.md` | Documents the single config default source. |
+| `notes/audit-results.md` | Updates the fix status for R-07, R-09, R-10, R-02 and the stale comments, and the test counts. |
+
+### Tests
+
+```bash
+php tests/unit-security.php
+php tests/license-check.php
+bash tests/security-regression.sh
+bash tests/web-security.sh
+```
+
 ## 2026-12-29 — Fix: Adminer database import limit
 
 Adminer runs in the control plane. The control-plane vhost limited every request body to 64 KB (`LimitRequestBody 65536`), so database imports through Adminer failed even after changing `php.ini`. Adminer also runs on `mod_php` and reads `/etc/php/<version>/apache2/php.ini`, not the PHP-FPM file. Managed sites use their own PHP-FPM pools, where `php_admin_value` overrides `php.ini`; change those values on the site page or with `siteanvil site:php`.

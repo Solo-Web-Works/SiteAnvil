@@ -308,17 +308,17 @@ php bin/siteanvil job:list
 
 Tracked tests need no root and no public network. They start a private MariaDB in `/tmp`:
 
-- `tests/unit-security.php` — unit checks for `Rules`, `SitePath`, `Redact`, `Hosts`, `Release` pins, session limits, the route table, config drift and plugin manifest checks.
+- `tests/unit-security.php` — unit checks for `Rules`, `SitePath`, `Redact`, `Hosts`, `Release` pins, session limits, the route table, atomic writes, config defaults, shared site guards, job type and status constants, the payload guard, the audit file, shared helpers and plugin manifest checks.
 - `tests/license-check.php` — checks third-party notices, license texts, bundled font hashes, the SPDX SBOM and the release build script.
 - `tests/security-regression.sh` — CLI and worker flows: root login probe, path checks, queue, backup and plugin boundaries.
-- `tests/web-security.sh` — web checks with `php -S`: sign-in, headers, CSRF on POST routes, throttle, account change, Adminer gate and audit rows.
+- `tests/web-security.sh` — web checks with `php -S`: sign-in, headers, CSRF on POST routes, throttle, account change, Adminer gate and audit lines.
 - `sudo bash tests/root-isolation.sh` — optional host checks that need root.
 
 The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\` namespace and loads the view helpers. CI (`.github/workflows/ci.yml`) runs PHP syntax, shell syntax, ShellCheck, a secret scan, the license/SBOM check and the three suites. A `v*` tag also builds the release tarball and checksum manifest.
 
 ## Configuration
 
-`src/Config.php` `DEFAULTS` has the defaults. `config/config.example.php` mirrors the same keys, and `tests/unit-security.php` fails if they drift. The real file is `/etc/siteanvil/config.php` (written by install) or `config/config.php` (local, git-ignored). An env var `SITEANVIL_CONFIG` can point to another file. The unused `settings` table is dropped by migration `012_drop_settings.sql`; configuration lives only in the config file.
+`src/Config.php` `DEFAULTS` is the only source of defaults. `config/config.example.php` sets only the required `db.pass` and `app.secret` values; every other key uses the built-in default. The real file is `/etc/siteanvil/config.php` (written by install) or `config/config.php` (local, git-ignored). An env var `SITEANVIL_CONFIG` can point to another file. The unused `settings` table is dropped by migration `012_drop_settings.sql`; configuration lives only in the config file.
 
 | Key | Meaning | Default |
 |---|---|---|
@@ -386,14 +386,14 @@ CHANGELOG.md           file-by-file change log
 
 - Each site runs as its own Linux user (`sa-<slug19>-<hash8>`), and WP-CLI jobs use `setpriv` to drop root. No operation uses `wp --allow-root`. File ownership is site user:`www-data` with mode `g+rwX,o-rwx`.
 - The control plane user `www-data` is the group owner of site files and logs, and can read `/etc/siteanvil/config.php` (`/etc/siteanvil` is `root:www-data` mode `0750`; the config file is mode `0640`). Site users cannot read the config, the control-plane sessions or another site's files.
-- The state database web login has limited grants: it can read state, insert jobs, bulk rows and audit rows, toggle plugins, update `last_login_at`, and manage `login_attempts`. It cannot write users, instances, backups, job rows, audit rows or the schema. The root worker uses the MariaDB root socket login. `doctor` fails if MariaDB root is not `unix_socket` and also tries a real root login with no password as a non-root user.
-- An append-only `audit_log` table records sign-in success, failure and block, logout, session expiry or revocation, password change, plugin on/off, job enqueue and job result, user create/password from the CLI, and Adminer open. The web login can only INSERT audit rows.
+- The state database web login has limited grants: it can read state, insert jobs and bulk rows, toggle plugins, update `last_login_at`, and manage `login_attempts`. It cannot write users, instances, backups, job rows, audit records or the schema. The root worker uses the MariaDB root socket login. `doctor` fails if MariaDB root is not `unix_socket` and also tries a real root login with no password as a non-root user.
+- An append-only audit file (`paths.logs/audit.log`, `root:www-data` mode `0660`) records sign-in success, failure and block, logout, session expiry or revocation, password change, plugin on/off, job enqueue and job result, user create/password from the CLI, and Adminer open. Each record is one JSON line; the web app and the root worker append with a file lock. The file is outside the state database, so a state-database writer cannot edit it. Migration `013_drop_audit_table.sql` drops the old `audit_log` table.
 - A session ends after 30 minutes without a request or after 8 hours in total. A password change increases the user `session_version`, so other open sessions must sign in again.
 - The WordPress admin password is generated and is not written to the job log or job result. Set one with WP-CLI as the site user.
 - Site database passwords are in the state database and in `wp-config.php`, not in `.siteanvil.json`. Secrets are removed from logged commands, errors and job results.
 - Job logs and the worker log are `root:www-data` mode `0640` in a `0750` folder. Backups and state backups are root-only (`0700`). State backup temp files are created inside the root-only backup folder.
 - Every POST needs a session with a CSRF token; the session uses strict mode, the cookie is `HttpOnly` and `SameSite=Lax`, and the CSRF token rotates at sign-in. Responses block framing, inline script, base changes and objects, and carry `Cache-Control: no-store`. `App::routeTable()` is the one route list: it sets the login, CSRF and post-login return rules. A unit test fails if a new POST route skips CSRF.
-- Sign-in and account-password checks are rate limited per user name and IP in `login_attempts` (5 failures in 5 minutes). Unknown user names still run a dummy password check.
+- Sign-in and account-password checks are rate limited per user name and IP in `login_attempts` (5 failures in 5 minutes). Unknown user names still run a dummy password check. Opening Adminer auto-login is limited to 30 opens per user and IP in 5 minutes.
 - The job queue has 200 queued jobs overall and 10 pending jobs per site. An identical pending job returns the existing job id instead of adding a new row. When the worker starts, jobs left in `running` by an earlier worker become errors with a clear message.
 - A backup stops when the site already has `backups.max_per_site` rows or when free disk space is under `backups.min_free_mb`. A version scan makes at most 20 wordpress.org lookups; later items keep their cached version.
 - Account password changes become a signed `set_password` job. The web login cannot write `users.password_hash`. Use the new password after the worker runs. Sessions that are already open stay open, so sign out on a shared computer.

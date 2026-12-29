@@ -17,6 +17,7 @@ use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Text;
 
 /**
  * Stops a site by disabling its vhost, or starts it again by enabling the vhost.
@@ -36,7 +37,7 @@ final class SiteState implements Operation
         } catch (\Throwable $e) {
             if ($runId > 0) {
                 try {
-                    (new Bulk($pdo))->setOutcome($runId, $slug, $slug, 'error', self::shorten($e->getMessage()));
+                    (new Bulk($pdo))->setOutcome($runId, $slug, $slug, 'error', Text::shorten($e->getMessage()));
                 } catch (\Throwable $ignored) {
                     // The job error still shows on the bulk run page.
                 }
@@ -61,41 +62,32 @@ final class SiteState implements Operation
         $action = Rules::siteAction($payload['action'] ?? null);
 
         $instances = new Instances($pdo);
-        $instance = $instances->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
+        $instance = $instances->findOrFail($slug);
+        Instances::assertIdle($instance);
 
         $id = (int) $instance['id'];
         $status = (string) $instance['status'];
 
-        if ($status !== 'running' && $status !== 'stopped') {
-            throw new \RuntimeException(
-                "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end."
-            );
-        }
-
         $apache = new Apache($config);
 
         if ($action === 'stop') {
-            if ($status === 'stopped') {
+            if ($status === Instances::STATUS_STOPPED) {
                 $log->info("Site {$slug} is already stopped");
 
-                return ['slug' => $slug, 'action' => 'stop', 'status' => 'stopped'];
+                return ['slug' => $slug, 'action' => 'stop', 'status' => Instances::STATUS_STOPPED];
             }
 
             $log->info("Stopping site {$slug}: disable the vhost");
             $apache->disable($slug, $log);
-            $instances->setStatus($id, 'stopped');
+            $instances->setStatus($id, Instances::STATUS_STOPPED);
             $log->info("Site {$slug} is stopped. The files and the database are still there.");
 
-            return ['slug' => $slug, 'action' => 'stop', 'status' => 'stopped'];
+            return ['slug' => $slug, 'action' => 'stop', 'status' => Instances::STATUS_STOPPED];
         }
 
         $path = SitePath::resolve($config, $instance, false);
 
-        if ($status === 'running' && is_file($apache->file($slug))) {
+        if ($status === Instances::STATUS_RUNNING && is_file($apache->file($slug))) {
             $log->info("Site {$slug} is already running");
         } else {
             if (!is_dir($path)) {
@@ -128,7 +120,7 @@ final class SiteState implements Operation
                 );
             }
 
-            $instances->setStatus($id, 'running');
+            $instances->setStatus($id, Instances::STATUS_RUNNING);
         }
 
         try {
@@ -139,13 +131,6 @@ final class SiteState implements Operation
 
         $log->info("Site {$slug} is running at http://" . (string) $instance['domain']);
 
-        return ['slug' => $slug, 'action' => 'start', 'status' => 'running'];
-    }
-
-    private static function shorten(string $message): string
-    {
-        $message = trim(preg_replace('/\s+/', ' ', $message) ?? $message);
-
-        return strlen($message) > 400 ? substr($message, 0, 400) . '...' : $message;
+        return ['slug' => $slug, 'action' => 'start', 'status' => Instances::STATUS_RUNNING];
     }
 }

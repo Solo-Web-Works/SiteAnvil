@@ -181,15 +181,36 @@ if (!$isFile) {
         }
 
         if ($autoLogin) {
-            Audit::record(
-                $pdo,
-                'adminer.open',
-                $siteSlug,
-                'ok',
-                'auto-login',
-                (string) $userRow['username'],
-                (string) ($_SERVER['REMOTE_ADDR'] ?? '')
-            );
+            $actor = (string) $userRow['username'];
+            $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+            $throttleKey = 'adminer:' . strtolower($actor);
+            $recent = 0;
+
+            try {
+                $stmt = $pdo->prepare(
+                    'SELECT COUNT(*) FROM login_attempts
+                     WHERE username = ? AND ip = ? AND attempted_at >= (NOW() - INTERVAL 300 SECOND)'
+                );
+                $stmt->execute([$throttleKey, $ip]);
+                $recent = (int) $stmt->fetchColumn();
+            } catch (\Throwable) {
+                $recent = 0;
+            }
+
+            if ($recent >= 30) {
+                session_write_close();
+                Audit::record('adminer.open', $siteSlug, 'blocked', 'too many opens', $actor, $ip);
+                $fail(429, 'Too many tries', 'Wait about 5 minute(s), then open Adminer again.');
+            }
+
+            try {
+                $pdo->prepare('INSERT INTO login_attempts (username, ip) VALUES (?, ?)')->execute([$throttleKey, $ip]);
+                $pdo->exec('DELETE FROM login_attempts WHERE attempted_at < (NOW() - INTERVAL 300 SECOND)');
+            } catch (\Throwable) {
+                // The open still works when the throttle table is missing.
+            }
+
+            Audit::record('adminer.open', $siteSlug, 'ok', 'auto-login', $actor, $ip);
             $_POST['auth'] = [
                 'driver' => 'server',
                 'server' => 'localhost',

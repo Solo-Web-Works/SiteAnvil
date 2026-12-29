@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiteAnvil\Site;
 
 use SiteAnvil\Config;
+use SiteAnvil\Support\AtomicFile;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 use SiteAnvil\Support\Redact;
@@ -105,23 +106,13 @@ final class Fpm
         $file = $this->poolFile($slug, $version);
         $old = is_file($file) ? (string) file_get_contents($file) : null;
 
-        if (file_put_contents($file, $body, LOCK_EX) === false) {
-            throw new \RuntimeException("Cannot write {$file}.");
-        }
-
-        @chmod($file, 0644);
+        AtomicFile::write($file, $body, 0644);
         $log->info("Wrote PHP-FPM pool {$file}");
 
         $test = Process::run([$bin, '-t'], null, [], 60);
 
         if (!$test->ok()) {
-            if ($old !== null) {
-                @file_put_contents($file, $old, LOCK_EX);
-                @chmod($file, 0644);
-            } else {
-                @unlink($file);
-            }
-
+            AtomicFile::restore($file, $old, 0644);
             $log->error('PHP-FPM config test failed: ' . Redact::text($test->output()));
             try {
                 $this->reload($version, $log);

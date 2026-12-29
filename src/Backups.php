@@ -7,6 +7,7 @@ namespace SiteAnvil;
 use PDO;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Support\Logger;
+use SiteAnvil\Support\Retention;
 
 /**
  * The backups table: one row per backup, made of a file archive and a database dump.
@@ -80,12 +81,12 @@ final class Backups
      */
     public function prune(Config $config, Logger $log): array
     {
-        $days = max(1, (int) $config->get('backups.retention_days', 7));
-        $cutoff = date('Y-m-d H:i:s', time() - $days * 86400);
+        $cutoff = Retention::cutoff($config);
         $removed = [];
 
         foreach ($this->all() as $row) {
-            $expired = (string) $row['created_at'] < $cutoff;
+            $created = strtotime((string) ($row['created_at'] ?? ''));
+            $expired = $created === false || $created < $cutoff;
             $missing = !is_file((string) $row['files_path']) || !is_file((string) $row['db_path']);
 
             if (!$expired && !$missing) {

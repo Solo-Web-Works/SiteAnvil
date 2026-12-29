@@ -45,18 +45,8 @@ final class Inventory
         $sites = [];
 
         foreach ($slugs as $slug) {
-            $site = $instances->find($slug);
-
-            if ($site === null) {
-                throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-            }
-
-            if ((string) $site['status'] !== 'running') {
-                throw new \RuntimeException(
-                    "Site '{$slug}' is not running (status: " . (string) $site['status'] . ').'
-                );
-            }
-
+            $site = $instances->findOrFail($slug);
+            Instances::assertRunning($site);
             $sites[] = $site;
         }
 
@@ -65,7 +55,7 @@ final class Inventory
 
         foreach ($sites as $site) {
             $slug = (string) $site['slug'];
-            $ids[$slug] = $queue->enqueue('scan_site', ['slug' => $slug], (int) $site['id']);
+            $ids[$slug] = $queue->enqueue(JobTypes::SCAN_SITE, ['slug' => $slug], (int) $site['id']);
         }
 
         return $ids;
@@ -146,21 +136,9 @@ final class Inventory
                 ];
             }
 
-            $installed = (string) $row['installed_version'];
-            $latest = $row['latest_version'] === null ? null : (string) $row['latest_version'];
             $scannedAt = (string) $row['scanned_at'];
-
-            $item = [
-                'kind' => (string) $row['kind'],
-                'name' => (string) $row['name'],
-                'title' => (string) $row['title'],
-                'status' => (string) $row['status'],
-                'installed' => $installed,
-                'latest' => $latest,
-                'update' => (bool) $row['update_available'],
-                'state' => self::state($installed, $latest),
-                'scanned_at' => $scannedAt,
-            ];
+            $item = ['kind' => (string) $row['kind'], 'name' => (string) $row['name'], 'title' => (string) $row['title']]
+                + self::rowValues($row);
 
             $sites[$slug][$item['kind'] === 'theme' ? 'themes' : 'plugins'][] = $item;
 
@@ -216,21 +194,31 @@ final class Inventory
                 $items[$key]['title'] = $title;
             }
 
-            $installed = (string) $row['installed_version'];
-            $latest = $row['latest_version'] === null ? null : (string) $row['latest_version'];
-
-            $items[$key]['sites'][] = [
-                'site' => (string) $row['site'],
-                'status' => (string) $row['status'],
-                'installed' => $installed,
-                'latest' => $latest,
-                'update' => (bool) $row['update_available'],
-                'state' => self::state($installed, $latest),
-                'scanned_at' => (string) $row['scanned_at'],
-            ];
+            $items[$key]['sites'][] = ['site' => (string) $row['site']] + self::rowValues($row);
         }
 
         return array_values($items);
+    }
+
+    /**
+     * Shared mapping for one site_items row, used by both grouped views.
+     *
+     * @param array<string, mixed> $row
+     * @return array{status: string, installed: string, latest: ?string, update: bool, state: string, scanned_at: string}
+     */
+    private static function rowValues(array $row): array
+    {
+        $installed = (string) $row['installed_version'];
+        $latest = $row['latest_version'] === null ? null : (string) $row['latest_version'];
+
+        return [
+            'status' => (string) $row['status'],
+            'installed' => $installed,
+            'latest' => $latest,
+            'update' => (bool) $row['update_available'],
+            'state' => self::state($installed, $latest),
+            'scanned_at' => (string) $row['scanned_at'],
+        ];
     }
 
     /** Compare the installed version with the latest wordpress.org version. */
@@ -254,18 +242,21 @@ final class Inventory
     /** True while any scan job is queued or running. */
     public function hasPending(): bool
     {
-        return (int) $this->pdo->query(
-            "SELECT COUNT(*) FROM jobs WHERE type = 'scan_site' AND status IN ('queued','running')"
-        )->fetchColumn() > 0;
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM jobs WHERE type = ? AND status IN ' . JobTypes::activeSql());
+        $stmt->execute([JobTypes::SCAN_SITE]);
+
+        return (int) $stmt->fetchColumn() > 0;
     }
 
     /** True while any WordPress core check job is queued or running. */
     public function hasPendingCore(): bool
     {
-        return (int) $this->pdo->query(
-            "SELECT COUNT(*) FROM jobs
-             WHERE type = 'core_manage' AND status IN ('queued','running')
-               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = 'check'"
-        )->fetchColumn() > 0;
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM jobs WHERE type = ? AND status IN ' . JobTypes::activeSql()
+            . " AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = 'check'"
+        );
+        $stmt->execute([JobTypes::CORE_MANAGE]);
+
+        return (int) $stmt->fetchColumn() > 0;
     }
 }

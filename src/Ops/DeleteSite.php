@@ -33,11 +33,7 @@ final class DeleteSite implements Operation
 
         $pdo = Db::connect($config);
         $instances = new Instances($pdo);
-        $instance = $instances->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
+        $instance = $instances->findOrFail($slug);
 
         $id = (int) $instance['id'];
         $path = SitePath::resolve($config, $instance, false);

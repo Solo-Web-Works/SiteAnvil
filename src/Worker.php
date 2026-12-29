@@ -46,11 +46,11 @@ final class Worker
                 $target .= ':' . $payload['slug'];
             }
 
-            $result = Registry::make($type)->run($payload, $log);
+            $result = Registry::make($type, $payload)->run($payload, $log);
             $safe = Redact::result($result);
             $log->info('Job result: ' . json_encode($safe, JSON_UNESCAPED_SLASHES));
             $queue->finish($id, $log->path());
-            Audit::record($this->pdo, 'job.ok', $target, 'ok', 'job #' . $id);
+            Audit::record('job.ok', $target, JobTypes::STATUS_OK, 'job #' . $id);
 
             return true;
         } catch (\Throwable $e) {
@@ -61,7 +61,7 @@ final class Worker
             }
 
             $queue->fail($id, $message, $log?->path());
-            Audit::record($this->pdo, 'job.error', $target, 'error', $message);
+            Audit::record('job.error', $target, JobTypes::STATUS_ERROR, $message);
 
             return true;
         }

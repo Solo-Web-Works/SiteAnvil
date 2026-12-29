@@ -6,6 +6,7 @@ namespace SiteAnvil;
 
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
+use SiteAnvil\Support\Retention;
 
 /**
  * Saves the control plane database (the state database) to a gzipped dump.
@@ -126,8 +127,7 @@ final class StateBackup
     /** Remove state backups older than the retention days. */
     public static function prune(Config $config, string $dir, Logger $log): array
     {
-        $days = max(1, (int) $config->get('backups.retention_days', 7));
-        $cutoff = time() - $days * 86400;
+        $cutoff = Retention::cutoff($config);
         $removed = [];
 
         foreach (glob($dir . '/siteanvil-*.sql.gz') ?: [] as $file) {

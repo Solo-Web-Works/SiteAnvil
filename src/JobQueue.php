@@ -28,13 +28,13 @@ final class JobQueue
         if ($instanceId !== null) {
             $dup = $this->pdo->prepare(
                 "SELECT id FROM jobs WHERE type = ? AND instance_id = ? AND payload = ?
-                 AND status IN ('queued','running') ORDER BY id LIMIT 1"
+                 AND status IN " . JobTypes::activeSql() . ' ORDER BY id LIMIT 1'
             );
             $dup->execute([$type, $instanceId, $json]);
         } else {
             $dup = $this->pdo->prepare(
                 "SELECT id FROM jobs WHERE type = ? AND instance_id IS NULL AND payload = ?
-                 AND status IN ('queued','running') ORDER BY id LIMIT 1"
+                 AND status IN " . JobTypes::activeSql() . ' ORDER BY id LIMIT 1'
             );
             $dup->execute([$type, $json]);
         }
@@ -44,14 +44,16 @@ final class JobQueue
             return (int) $existing;
         }
 
-        $queued = (int) $this->pdo->query("SELECT COUNT(*) FROM jobs WHERE status = 'queued'")->fetchColumn();
+        $queued = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM jobs WHERE status = '" . JobTypes::STATUS_QUEUED . "'"
+        )->fetchColumn();
         if ($queued >= self::MAX_QUEUED_GLOBAL) {
             throw new \RuntimeException('The job queue is full. Wait for some jobs to end.');
         }
 
         if ($instanceId !== null) {
             $pending = $this->pdo->prepare(
-                "SELECT COUNT(*) FROM jobs WHERE instance_id = ? AND status IN ('queued','running')"
+                'SELECT COUNT(*) FROM jobs WHERE instance_id = ? AND status IN ' . JobTypes::activeSql()
             );
             $pending->execute([$instanceId]);
             if ((int) $pending->fetchColumn() >= self::MAX_PENDING_SITE) {
@@ -60,12 +62,12 @@ final class JobQueue
         }
 
         $stmt = $this->pdo->prepare(
-            "INSERT INTO jobs (type, payload, instance_id, status) VALUES (?, ?, ?, 'queued')"
+            'INSERT INTO jobs (type, payload, instance_id, status) VALUES (?, ?, ?, ?)'
         );
-        $stmt->execute([$type, $json, $instanceId]);
+        $stmt->execute([$type, $json, $instanceId, JobTypes::STATUS_QUEUED]);
         $id = (int) $this->pdo->lastInsertId();
         $slug = isset($payload['slug']) && is_string($payload['slug']) ? ':' . $payload['slug'] : '';
-        Audit::record($this->pdo, 'job.enqueue', $type . $slug, 'queued', 'job #' . $id);
+        Audit::record('job.enqueue', $type . $slug, JobTypes::STATUS_QUEUED, 'job #' . $id);
 
         return $id;
     }
@@ -76,19 +78,20 @@ final class JobQueue
      */
     public function recoverStale(): int
     {
-        $ids = $this->pdo->query("SELECT id FROM jobs WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN);
+        $ids = $this->pdo->query(
+            "SELECT id FROM jobs WHERE status = '" . JobTypes::STATUS_RUNNING . "'"
+        )->fetchAll(PDO::FETCH_COLUMN);
         $count = 0;
         $update = $this->pdo->prepare(
-            "UPDATE jobs SET status = 'error', exit_code = 1, error = ?, finished_at = NOW()
-             WHERE id = ? AND status = 'running'"
+            'UPDATE jobs SET status = ?, exit_code = 1, error = ?, finished_at = NOW() WHERE id = ? AND status = ?'
         );
         $message = 'The worker restarted while this job was running. Check the site, then queue the action again.';
 
         foreach ($ids as $id) {
-            $update->execute([$message, (int) $id]);
+            $update->execute([JobTypes::STATUS_ERROR, $message, (int) $id, JobTypes::STATUS_RUNNING]);
             if ($update->rowCount() > 0) {
                 $count++;
-                Audit::record($this->pdo, 'job.stale', 'job #' . (int) $id, 'error', $message);
+                Audit::record('job.stale', 'job #' . (int) $id, JobTypes::STATUS_ERROR, $message);
             }
         }
 
@@ -102,7 +105,7 @@ final class JobQueue
 
         try {
             $row = $this->pdo->query(
-                "SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
+                "SELECT * FROM jobs WHERE status = '" . JobTypes::STATUS_QUEUED . "' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
             )->fetch();
 
             if ($row === false) {
@@ -112,12 +115,12 @@ final class JobQueue
             }
 
             $this->pdo->prepare(
-                "UPDATE jobs SET status = 'running', started_at = NOW(), attempts = attempts + 1 WHERE id = ?"
-            )->execute([$row['id']]);
+                'UPDATE jobs SET status = ?, started_at = NOW(), attempts = attempts + 1 WHERE id = ?'
+            )->execute([JobTypes::STATUS_RUNNING, $row['id']]);
 
             $this->pdo->commit();
 
-            $row['status'] = 'running';
+            $row['status'] = JobTypes::STATUS_RUNNING;
 
             return $row;
         } catch (\Throwable $e) {
@@ -131,8 +134,8 @@ final class JobQueue
     public function finish(int $id, ?string $logPath): void
     {
         $this->pdo->prepare(
-            "UPDATE jobs SET status = 'ok', exit_code = 0, log_path = ?, finished_at = NOW() WHERE id = ?"
-        )->execute([$logPath, $id]);
+            'UPDATE jobs SET status = ?, exit_code = 0, log_path = ?, finished_at = NOW() WHERE id = ?'
+        )->execute([JobTypes::STATUS_OK, $logPath, $id]);
     }
 
     public function fail(int $id, string $message, ?string $logPath): void
@@ -141,8 +144,8 @@ final class JobQueue
         $short = function_exists('mb_substr') ? mb_substr($message, 0, 2000) : substr($message, 0, 2000);
 
         $this->pdo->prepare(
-            "UPDATE jobs SET status = 'error', exit_code = 1, error = ?, log_path = ?, finished_at = NOW() WHERE id = ?"
-        )->execute([$short, $logPath, $id]);
+            'UPDATE jobs SET status = ?, exit_code = 1, error = ?, log_path = ?, finished_at = NOW() WHERE id = ?'
+        )->execute([JobTypes::STATUS_ERROR, $short, $logPath, $id]);
     }
 
     /** @return list<array<string, mixed>> */
@@ -166,7 +169,7 @@ final class JobQueue
         $days = max(7, min(90, $days));
         $stmt = $this->pdo->prepare(
             "SELECT DATE(created_at) AS day, COUNT(*) AS total,
-                    SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS failed
+                    SUM(CASE WHEN status = '" . JobTypes::STATUS_ERROR . "' THEN 1 ELSE 0 END) AS failed
              FROM jobs
              WHERE created_at >= ?
              GROUP BY DATE(created_at)"
@@ -188,7 +191,7 @@ final class JobQueue
         }
 
         $active = (int) $this->pdo->query(
-            "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')"
+            'SELECT COUNT(*) FROM jobs WHERE status IN ' . JobTypes::activeSql()
         )->fetchColumn();
 
         return [
@@ -203,12 +206,10 @@ final class JobQueue
     public function hasPendingCreate(string $slug): bool
     {
         $stmt = $this->pdo->prepare(
-            "SELECT 1 FROM jobs
-             WHERE type = 'create_site' AND status IN ('queued','running')
-             AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.slug')) = ?
-             LIMIT 1"
+            'SELECT 1 FROM jobs WHERE type = ? AND status IN ' . JobTypes::activeSql()
+            . " AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.slug')) = ? LIMIT 1"
         );
-        $stmt->execute([$slug]);
+        $stmt->execute([JobTypes::CREATE_SITE, $slug]);
 
         return $stmt->fetchColumn() !== false;
     }

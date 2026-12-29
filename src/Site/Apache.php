@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiteAnvil\Site;
 
 use SiteAnvil\Config;
+use SiteAnvil\Support\AtomicFile;
 use SiteAnvil\Support\Logger;
 use SiteAnvil\Support\Process;
 use SiteAnvil\Support\Redact;
@@ -67,9 +68,7 @@ final class Apache
         $enabledLink = dirname(rtrim((string) $this->config->get('paths.apache_sites'), '/')) . '/sites-enabled/' . $slug . '.conf';
         $wasEnabled = is_link($enabledLink) || is_file($enabledLink);
 
-        if (file_put_contents($file, $body, LOCK_EX) === false) {
-            throw new \RuntimeException("Cannot write {$file}.");
-        }
+        AtomicFile::write($file, $body, 0644);
 
         $log->info("Wrote vhost {$file}");
 
@@ -80,11 +79,7 @@ final class Apache
         $test = Process::run([$this->bin('apachectl'), 'configtest'], null, [], 60);
 
         if (!$test->ok()) {
-            if ($old !== null) {
-                @file_put_contents($file, $old, LOCK_EX);
-            } else {
-                @unlink($file);
-            }
+            AtomicFile::restore($file, $old, 0644);
 
             if ($enable && !$wasEnabled) {
                 Process::run([$this->bin('a2dissite'), $slug], null, [], 60);

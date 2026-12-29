@@ -118,6 +118,11 @@ install -d -m 0770 -o root -g www-data /var/lib/siteanvil/sessions
 chown root:www-data "$LOG_DIR" "$LOG_DIR/jobs"
 chown root:root "$BACKUP_DIR" "$BACKUP_DIR/state"
 chmod 0750 "$LOG_DIR" "$LOG_DIR/jobs"
+# The audit trail is a JSON-lines file outside the state database. The web app
+# and the root worker append to it; it is never truncated on a rerun.
+touch "$LOG_DIR/audit.log"
+chown root:www-data "$LOG_DIR/audit.log"
+chmod 0660 "$LOG_DIR/audit.log"
 chmod 0700 "$BACKUP_DIR" "$BACKUP_DIR/state"
 
 if [[ "$HAS_OLD" -eq 1 ]]; then
@@ -346,7 +351,6 @@ GRANT INSERT ON siteanvil.jobs TO 'siteanvil'@'localhost';
 GRANT INSERT, UPDATE ON siteanvil.plugins TO 'siteanvil'@'localhost';
 GRANT INSERT ON siteanvil.bulk_runs TO 'siteanvil'@'localhost';
 GRANT INSERT ON siteanvil.bulk_results TO 'siteanvil'@'localhost';
-GRANT INSERT ON siteanvil.audit_log TO 'siteanvil'@'localhost';
 GRANT UPDATE (last_login_at) ON siteanvil.users TO 'siteanvil'@'localhost';
 GRANT SELECT, INSERT, DELETE ON siteanvil.login_attempts TO 'siteanvil'@'localhost';
 FLUSH PRIVILEGES;

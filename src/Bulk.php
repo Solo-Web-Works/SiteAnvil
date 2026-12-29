@@ -59,33 +59,21 @@ final class Bulk
         $sites = [];
 
         foreach ($slugs as $slug) {
-            $site = $instances->find($slug);
-
-            if ($site === null) {
-                throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-            }
-
-            $status = (string) $site['status'];
+            $site = $instances->findOrFail($slug);
 
             if ($isSite) {
-                if ($status !== 'running' && $status !== 'stopped') {
-                    throw new \RuntimeException(
-                        "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end."
-                    );
-                }
-            } elseif ($status !== 'running') {
-                throw new \RuntimeException(
-                    "Site '{$slug}' is not running (status: {$status})."
-                );
+                Instances::assertIdle($site);
+            } else {
+                Instances::assertRunning($site);
             }
 
             $sites[] = $site;
         }
 
         $type = match ($kind) {
-            'site' => 'site_state',
-            'theme' => 'theme_manage',
-            default => 'plugin_manage',
+            'site' => JobTypes::SITE_STATE,
+            'theme' => JobTypes::THEME_MANAGE,
+            default => JobTypes::PLUGIN_MANAGE,
         };
         $storedItems = $isSite ? $slugs : $items;
         $queue = new JobQueue($this->pdo);

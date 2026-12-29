@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace SiteAnvil\Support;
 
 /**
- * Runs a command with an argument array. No shell is used, so shell injection is not possible.
- * Output is capped, the whole process group is stopped on timeout, and command errors are redacted.
+ * Runs a command with an argument array, without a shell.
+ *
+ * This stops shell injection from argument text, but it does not make the command safe:
+ * a command can still run site PHP or WordPress code, inherit the caller's environment
+ * (including root), and write large or sensitive output. Errors are redacted by the
+ * caller's command/result boundary. Output is capped at 1 MiB and the whole process
+ * group is stopped on timeout.
  */
 final class Process
 {

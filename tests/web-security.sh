@@ -117,6 +117,26 @@ has() { grep -qF -- "$2" "$3" && pass "$1" || fail "$1"; }
 hasnt() { grep -qF -- "$2" "$3" && fail "$1" || pass "$1"; }
 hasre() { grep -qiE -- "$2" "$3" && pass "$1" || fail "$1"; }
 eq() { [ "$2" = "$3" ] && pass "$1" || fail "$1 (want '$3', got '$2')"; }
+audit_count() {
+    php -r '
+        $file = $argv[1];
+        $want = array_slice($argv, 2);
+        if (!is_file($file)) { echo 0; exit; }
+        $n = 0;
+        foreach (file($file, FILE_IGNORE_NEW_LINES) as $line) {
+            $row = json_decode($line, true);
+            if (!is_array($row)) { continue; }
+            $ok = true;
+            foreach ($want as $pair) {
+                [$k, $v] = explode("=", $pair, 2);
+                if ((string) ($row[$k] ?? "") !== $v) { $ok = false; break; }
+            }
+            if ($ok) { $n++; }
+        }
+        echo $n;
+    ' "$T/logs/audit.log" "$@"
+}
+audit_seen() { [ "$(audit_count "$@")" -gt 0 ] && echo 1 || echo 0; }
 token() { sed -n 's/.*name="_token" value="\([^"]*\)".*/\1/p' "$BODY" | head -1; }
 req() {
     local jar="$1"; shift
@@ -174,8 +194,8 @@ eq "throttled login returns 429 with a new session" "429" "$CODE"
 has "throttle message shown" "Too many tries" "$BODY"
 # Clear throttle rows for the rest of the test.
 $MD "DELETE FROM login_attempts"
-eq "audit trail records a failed sign-in" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.login' AND result='error'")"
-eq "audit trail records a blocked sign-in" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.login' AND result='blocked'")"
+eq "audit trail records a failed sign-in" "1" "$(audit_seen action=auth.login result=error)"
+eq "audit trail records a blocked sign-in" "1" "$(audit_seen action=auth.login result=blocked)"
 
 # 5. CSRF guard on site create.
 req "$JAR" "$BASE/sites/new"
@@ -216,7 +236,7 @@ eq "password change increases session_version" "1" "$($MD "SELECT session_versio
 req "$JAR" "$BASE/"
 eq "old session is ended after a password change" "303" "$CODE"
 eq "old session redirects to login" "/login" "$LOCATION"
-eq "audit trail records the password change" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.password_change'")"
+eq "audit trail records the password change" "1" "$(audit_seen action=auth.password_change)"
 PW_JOB="$($MD "SELECT id FROM jobs WHERE type='set_password' ORDER BY id DESC LIMIT 1")"
 PW_LOG="$T/logs/jobs/$PW_JOB.log"
 hasnt "password hash is not in the set_password job log" "changed-pass-67890" "$PW_LOG"
@@ -231,14 +251,14 @@ TOKEN4="$(token)"
 req "$T/cookies4.txt" -X POST "$BASE/login" --data-urlencode "_token=$TOKEN4" --data-urlencode "username=admin" --data-urlencode "password=changed-pass-67890"
 eq "login with changed password" "303" "$CODE"
 JAR="$T/cookies4.txt"
-eq "audit trail records a successful sign-in" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.login' AND result='ok'")"
+eq "audit trail records a successful sign-in" "1" "$(audit_seen action=auth.login result=ok)"
 
 # 6b. Plugin toggle is audited, and logout is audited.
 req "$JAR" "$BASE/plugins"
 TOKEN="$(token)"
 req "$JAR" -X POST "$BASE/plugins/ssl/disable" --data-urlencode "_token=$TOKEN"
 eq "plugin disable redirects" "303" "$CODE"
-eq "audit trail records plugin disable" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='plugin.disable' AND target='ssl'")"
+eq "audit trail records plugin disable" "1" "$(audit_seen action=plugin.disable target=ssl)"
 req "$JAR" "$BASE/plugins"
 TOKEN="$(token)"
 req "$JAR" -X POST "$BASE/plugins/ssl/enable" --data-urlencode "_token=$TOKEN"
@@ -249,7 +269,7 @@ req "$T/cookies5.txt" "$BASE/account"
 TOKEN5="$(token)"
 req "$T/cookies5.txt" -X POST "$BASE/logout" --data-urlencode "_token=$TOKEN5"
 eq "logout redirects" "303" "$CODE"
-eq "audit trail records logout" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='auth.logout'")"
+eq "audit trail records logout" "1" "$(audit_seen action=auth.logout)"
 
 # 7. Adminer needs POST + CSRF; GET with a site is refused.
 if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
@@ -265,7 +285,7 @@ if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
     TOKEN="$(token)"
     req "$JAR" -X POST "$BASE/adminer/" --data-urlencode "_token=$TOKEN" --data-urlencode "site=alpha"
     eq "Adminer POST redirects" "303" "$CODE"
-    eq "audit trail records Adminer open" "1" "$($MD "SELECT COUNT(*) > 0 FROM audit_log WHERE action='adminer.open' AND target='alpha'")"
+    eq "audit trail records Adminer open" "1" "$(audit_seen action=adminer.open target=alpha)"
     ADMINER_NEXT="$BASE/adminer/$LOCATION"
     req "$JAR" "$ADMINER_NEXT"
     eq "Adminer page opens after POST" "200" "$CODE"

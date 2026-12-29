@@ -10,6 +10,7 @@ use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\Repo;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
@@ -30,17 +31,8 @@ final class ScanSite implements Operation
         $slug = Rules::slug($payload['slug'] ?? null);
 
         $pdo = Db::connect($config);
-        $instance = (new Instances($pdo))->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
-
-        if ((string) $instance['status'] !== 'running') {
-            throw new \RuntimeException(
-                "Site '{$slug}' is not running (status: " . (string) $instance['status'] . ').'
-            );
-        }
+        $instance = (new Instances($pdo))->findOrFail($slug);
+        Instances::assertRunning($instance);
 
         $path = SitePath::resolve($config, $instance);
 
@@ -100,11 +92,7 @@ final class ScanSite implements Operation
 
         (new Inventory($pdo))->replace((int) $instance['id'], $slug, $items);
 
-        try {
-            Wp::chown($config, $log, $path);
-        } catch (\Throwable $e) {
-            $log->warn('Could not give the site files to the web user: ' . $e->getMessage());
-        }
+        SiteFiles::handBack($config, $log, $path);
 
         try {
             Size::refresh(new Instances($pdo), $instance, $log, true);

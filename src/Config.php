@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiteAnvil;
 
 use SiteAnvil\Support\Release;
+use SiteAnvil\Support\Retention;
 
 /**
  * Loads and reads the configuration file.
@@ -47,7 +48,7 @@ final class Config
             'php_version' => '8.5',
         ],
         'backups' => [
-            'retention_days' => 7,
+            'retention_days' => Retention::DEFAULT_DAYS,
             'max_per_site' => 20,
             'min_free_mb' => 512,
         ],
@@ -76,6 +77,7 @@ final class Config
     public function __construct(array $data, private readonly string $source = '(array)')
     {
         $this->data = self::merge(self::DEFAULTS, $data);
+        Audit::configure(rtrim((string) $this->get('paths.logs'), '/') . '/audit.log');
     }
 
     public static function load(?string $path = null): self

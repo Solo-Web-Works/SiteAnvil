@@ -27,13 +27,7 @@ final class MeasureSite implements Operation
             $sites = $instances->all();
         } else {
             $slug = Rules::slug($payload['slug'] ?? null);
-            $site = $instances->find($slug);
-
-            if ($site === null) {
-                throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-            }
-
-            $sites = [$site];
+            $sites = [$instances->findOrFail($slug)];
         }
 
         if ($sites === []) {

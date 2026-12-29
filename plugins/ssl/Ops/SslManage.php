@@ -14,6 +14,7 @@ use SiteAnvil\Plugins\Ssl\CertStore;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\SitePath;
+use SiteAnvil\Support\AtomicFile;
 use SiteAnvil\Support\Logger;
 
 /**
@@ -39,20 +40,11 @@ final class SslManage implements Operation
         }
 
         $instances = new Instances($pdo);
-        $instance = $instances->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
+        $instance = $instances->findOrFail($slug);
+        Instances::assertIdle($instance);
 
         $id = (int) $instance['id'];
         $status = (string) $instance['status'];
-
-        if ($status !== 'running' && $status !== 'stopped') {
-            throw new \RuntimeException(
-                "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end."
-            );
-        }
 
         $domain = (string) $instance['domain'];
         $path = SitePath::resolve($config, $instance, false);
@@ -128,9 +120,13 @@ final class SslManage implements Operation
         } catch (\Throwable $e) {
             if ($force) {
                 if ($oldCert !== null) {
-                    @file_put_contents($certPath, $oldCert);
-                    if ($oldKey !== null) {
-                        @file_put_contents($keyPath, $oldKey);
+                    try {
+                        AtomicFile::write($certPath, $oldCert, 0644);
+                        if ($oldKey !== null) {
+                            AtomicFile::write($keyPath, $oldKey, 0600);
+                        }
+                    } catch (\Throwable $ignored) {
+                        // The original error still goes to the caller.
                     }
                 } else {
                     @unlink($certPath);

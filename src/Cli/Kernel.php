@@ -12,12 +12,14 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\JobQueue;
+use SiteAnvil\JobTypes;
 use SiteAnvil\Migrator;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\StateBackup;
@@ -230,7 +232,7 @@ final class Kernel
             }
 
             $users->create($name, $password);
-            Audit::record($pdo, 'user.create', $name, 'ok', 'created from the CLI', 'cli', '');
+            Audit::record('user.create', $name, 'ok', 'created from the CLI', 'cli', '');
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
@@ -276,7 +278,7 @@ final class Kernel
             }
 
             $users->setPassword((int) $user['id'], $password);
-            Audit::record($pdo, 'user.password', $name, 'ok', 'changed from the CLI', 'cli', '');
+            Audit::record('user.password', $name, 'ok', 'changed from the CLI', 'cli', '');
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
@@ -372,7 +374,7 @@ final class Kernel
     private function jobPing(): int
     {
         try {
-            $id = (new JobQueue(Db::connect($this->config)))->enqueue('ping', ['message' => 'hello from the CLI']);
+            $id = (new JobQueue(Db::connect($this->config)))->enqueue(JobTypes::PING, ['message' => 'hello from the CLI']);
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
 
@@ -546,7 +548,7 @@ final class Kernel
             return 2;
         }
 
-        return $this->queueSiteJob('create_site', $payload, $options['wait'], $slug, 'http://' . $slug . '.' . $this->config->get('sites.domain_suffix'));
+        return $this->queueSiteJob(JobTypes::CREATE_SITE, $payload, $options['wait'], $slug, 'http://' . $slug . '.' . $this->config->get('sites.domain_suffix'));
     }
 
     /** @param list<string> $args */
@@ -576,7 +578,7 @@ final class Kernel
         }
 
         return $this->queueSiteJob(
-            'delete_site',
+            JobTypes::DELETE_SITE,
             ['slug' => $slug, 'keep_files' => $keepFiles, 'keep_db' => $keepDb],
             $wait,
             $slug,
@@ -642,7 +644,7 @@ final class Kernel
                 $itemDomain = Rules::domain($item['domain']);
                 $item['path'] = $itemPath;
 
-                Wp::chown($this->config, $log, $itemPath);
+                SiteFiles::handBack($this->config, $log, $itemPath, true);
 
                 $pool = $fpm->install(
                     $itemSlug,
@@ -712,7 +714,7 @@ final class Kernel
             return 2;
         }
 
-        return $this->queueSiteJob('site_state', ['slug' => $slug, 'action' => $action], $wait, $slug, null);
+        return $this->queueSiteJob(JobTypes::SITE_STATE, ['slug' => $slug, 'action' => $action], $wait, $slug, null);
     }
 
     /** Start or stop every running or stopped site as one bulk run (one job per site). */
@@ -757,7 +759,7 @@ final class Kernel
         $status = 0;
 
         foreach ($jobIds as $jobId) {
-            if ($this->waitForJob($queue, $jobId, 300) !== 0) {
+            if (JobWaiter::wait($queue, $jobId, 300) !== 0) {
                 $status = 1;
             }
         }
@@ -866,7 +868,7 @@ final class Kernel
             }
         }
 
-        $status = $this->queueSiteJob('site_php', ['slug' => $slug, 'settings' => $settings], $wait, $slug, null);
+        $status = $this->queueSiteJob(JobTypes::SITE_PHP, ['slug' => $slug, 'settings' => $settings], $wait, $slug, null);
 
         if ($status === 0 && $wait) {
             $fresh = (new Instances(Db::connect($this->config)))->find($slug);
@@ -1002,7 +1004,7 @@ final class Kernel
         }
 
         $payload = $all ? ['all' => true] : ['slug' => $slug];
-        $status = $this->queueSiteJob('measure_site', $payload, $wait, $all ? 'all sites' : $slug, null, 900);
+        $status = $this->queueSiteJob(JobTypes::MEASURE_SITE, $payload, $wait, $all ? 'all sites' : $slug, null, 900);
 
         if ($status === 0 && $wait) {
             try {
@@ -1069,7 +1071,7 @@ final class Kernel
             return 2;
         }
 
-        return $this->queueSiteJob('backup_site', ['slug' => $slug, 'label' => $label], $wait, $slug, null, 1800);
+        return $this->queueSiteJob(JobTypes::BACKUP_SITE, ['slug' => $slug, 'label' => $label], $wait, $slug, null, 1800);
     }
 
     /** @param list<string> $args */
@@ -1120,7 +1122,7 @@ final class Kernel
             return 2;
         }
 
-        return $this->queueSiteJob('restore_site', $payload, $wait, $slug, null, 1800);
+        return $this->queueSiteJob(JobTypes::RESTORE_SITE, $payload, $wait, $slug, null, 1800);
     }
 
     /** @param list<string> $args */
@@ -1136,12 +1138,7 @@ final class Kernel
 
         try {
             $pdo = Db::connect($this->config);
-            $instance = (new Instances($pdo))->find($slug);
-
-            if ($instance === null) {
-                throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-            }
-
+            $instance = (new Instances($pdo))->findOrFail($slug);
             $rows = (new Backups($pdo))->forInstance((int) $instance['id'], 100);
         } catch (\Throwable $e) {
             fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
@@ -1263,7 +1260,7 @@ final class Kernel
         $status = 0;
 
         foreach ($jobIds as $jobId) {
-            if ($this->waitForJob($queue, $jobId, 1800) !== 0) {
+            if (JobWaiter::wait($queue, $jobId, 1800) !== 0) {
                 $status = 1;
             }
         }
@@ -1328,7 +1325,7 @@ final class Kernel
         foreach ($jobIds as $slug => $jobId) {
             echo "Queued version scan #{$jobId} for '{$slug}'." . PHP_EOL;
 
-            if ($this->waitForJob($queue, $jobId, 900) !== 0) {
+            if (JobWaiter::wait($queue, $jobId, 900) !== 0) {
                 $status = 1;
             }
         }
@@ -1380,63 +1377,13 @@ final class Kernel
             return 0;
         }
 
-        $status = $this->waitForJob($queue, $id, $timeout);
+        $status = JobWaiter::wait($queue, $id, $timeout);
 
         if ($status === 0 && $url !== null) {
             echo PHP_EOL . "Open {$url} in a browser (the hosts file points it to this server)." . PHP_EOL;
         }
 
         return $status;
-    }
-
-    private function waitForJob(JobQueue $queue, int $id, int $timeout = 300): int
-    {
-        $deadline = time() + $timeout;
-        $waiting = false;
-
-        while (time() < $deadline) {
-            $job = $queue->find($id);
-
-            if ($job === null) {
-                fwrite(STDERR, "siteanvil: job {$id} vanished." . PHP_EOL);
-
-                return 1;
-            }
-
-            $status = (string) $job['status'];
-
-            if ($status === 'ok' || $status === 'error') {
-                if ($waiting) {
-                    echo PHP_EOL;
-                }
-
-                echo "Job {$id}: {$status}" . PHP_EOL;
-
-                if ($status === 'error') {
-                    echo 'Error: ' . (string) ($job['error'] ?? 'unknown') . PHP_EOL;
-                }
-
-                $logPath = (string) ($job['log_path'] ?? '');
-                if ($logPath !== '' && is_file($logPath)) {
-                    echo '--- ' . $logPath . ' ---' . PHP_EOL;
-                    echo $this->tail($logPath, $status === 'ok' ? 12 : 25);
-                }
-
-                return $status === 'ok' ? 0 : 1;
-            }
-
-            if (!$waiting) {
-                echo 'Waiting for the worker';
-                $waiting = true;
-            }
-
-            echo '.';
-            sleep(1);
-        }
-
-        fwrite(STDERR, PHP_EOL . "Job {$id} is still running. Check: siteanvil job:show {$id}" . PHP_EOL);
-
-        return 1;
     }
 
     /** @param list<string> $args */
@@ -1473,17 +1420,10 @@ final class Kernel
         $logPath = (string) ($job['log_path'] ?? '');
         if ($logPath !== '' && is_file($logPath)) {
             echo PHP_EOL . '--- ' . $logPath . ' ---' . PHP_EOL;
-            echo $this->tail($logPath, 40);
+            echo JobWaiter::tail($logPath, 40);
         }
 
         return 0;
-    }
-
-    private function tail(string $file, int $lines): string
-    {
-        $all = file($file, FILE_IGNORE_NEW_LINES) ?: [];
-
-        return implode(PHP_EOL, array_slice($all, -max(1, $lines))) . PHP_EOL;
     }
 
     private function unknownSiteCommand(string $sub): int

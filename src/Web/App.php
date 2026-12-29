@@ -12,6 +12,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Instances;
 use SiteAnvil\Inventory;
 use SiteAnvil\JobQueue;
+use SiteAnvil\JobTypes;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Site\PhpSettings;
@@ -322,7 +323,7 @@ final class App
         $lock = $this->loginLock($username, 'login');
 
         if ($lock !== null) {
-            Audit::record($this->pdo, 'auth.login', $username, 'blocked', 'too many tries');
+            Audit::record('auth.login', $username, 'blocked', 'too many tries');
             $this->loginForm($lock, 429);
             return;
         }
@@ -334,7 +335,7 @@ final class App
 
         if ($user === null || !$verified) {
             $this->recordFailure($username, 'login');
-            Audit::record($this->pdo, 'auth.login', $username, 'error', 'wrong user name or password');
+            Audit::record('auth.login', $username, 'error', 'wrong user name or password');
             $this->loginForm('Wrong user name or password.', 401);
             return;
         }
@@ -347,7 +348,7 @@ final class App
             (int) ($user['session_version'] ?? 0)
         );
         Audit::context((string) $user['username'], $this->clientIp());
-        Audit::record($this->pdo, 'auth.login', (string) $user['username'], 'ok', 'signed in');
+        Audit::record('auth.login', (string) $user['username'], 'ok', 'signed in');
         $this->session->flash('Signed in as ' . $user['username'] . '.', 'ok');
 
         $intended = $this->session->get('intended');
@@ -453,7 +454,7 @@ final class App
 
     private function logout(): void
     {
-        Audit::record($this->pdo, 'auth.logout', $this->session->userName() ?? 'anonymous', 'ok', 'signed out');
+        Audit::record('auth.logout', $this->session->userName() ?? 'anonymous', 'ok', 'signed out');
         $this->session->logout();
         header('Location: /login', true, 303);
     }
@@ -467,7 +468,7 @@ final class App
         }
 
         if ($this->session->expired()) {
-            Audit::record($this->pdo, 'auth.session_expired', $this->session->userName() ?? '', 'ok', 'session expired');
+            Audit::record('auth.session_expired', $this->session->userName() ?? '', 'ok', 'session expired');
             $this->session->logout();
 
             return null;
@@ -477,7 +478,7 @@ final class App
 
         if ($user === null || (int) ($user['session_version'] ?? 0) !== $this->session->sessionVersion()) {
             if ($user !== null) {
-                Audit::record($this->pdo, 'auth.session_revoked', (string) $user['username'], 'ok', 'password changed');
+                Audit::record('auth.session_revoked', (string) $user['username'], 'ok', 'password changed');
             }
             $this->session->logout();
 
@@ -559,7 +560,7 @@ final class App
         $signature = hash_hmac('sha256', $message, $this->config->secret());
 
                 try {
-            $jobId = (new JobQueue($this->pdo))->enqueue('set_password', [
+            $jobId = (new JobQueue($this->pdo))->enqueue(JobTypes::SET_PASSWORD, [
                 'user_id' => (int) $user['id'],
                 'username' => (string) $user['username'],
                 'password_hash' => $hash,
@@ -567,7 +568,7 @@ final class App
                 'signature' => $signature,
 
             ]);
-            Audit::record($this->pdo, 'auth.password_change', (string) $user['username'], 'queued', 'job #' . $jobId);
+            Audit::record('auth.password_change', (string) $user['username'], 'queued', 'job #' . $jobId);
         } catch (\Throwable $e) {
             $this->renderAccount(['The password change could not be queued. Try again.'], 500);
             return;
@@ -598,7 +599,7 @@ final class App
         foreach ($sites as $site) {
             $createdToday = substr((string) ($site['created_at'] ?? ''), 0, 10) === $today;
 
-            if ((string) $site['status'] === 'running') {
+            if ((string) $site['status'] === Instances::STATUS_RUNNING) {
                 $running++;
             }
 
@@ -732,7 +733,7 @@ final class App
             $payload['admin_email'] = $email;
         }
 
-        $id = (new JobQueue($this->pdo))->enqueue('create_site', $payload);
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::CREATE_SITE, $payload);
         $this->session->flash("Create job #{$id} is queued for '{$slug}'. The worker starts it in a moment.", 'ok');
         $this->redirect('/jobs/' . $id);
     }
@@ -826,7 +827,7 @@ final class App
         }
 
         PluginManager::setEnabled($id, $enable, $this->pdo);
-        Audit::record($this->pdo, $enable ? 'plugin.enable' : 'plugin.disable', $id, 'ok');
+        Audit::record($enable ? 'plugin.enable' : 'plugin.disable', $id, 'ok');
         $this->session->flash("Plugin '{$id}' is " . ($enable ? 'on' : 'off') . '.', 'ok');
         $this->redirect('/plugins');
     }
@@ -913,7 +914,7 @@ final class App
 
         $status = (string) $site['status'];
 
-        if ($status !== 'running' && $status !== 'stopped') {
+        if ($status !== Instances::STATUS_RUNNING && $status !== Instances::STATUS_STOPPED) {
             $this->session->flash("Site '{$slug}' is busy (status: {$status}). Wait for the current job to end.", 'error');
             $this->redirect('/sites/' . $slug);
             return;
@@ -932,7 +933,7 @@ final class App
             return;
         }
 
-        $id = (new JobQueue($this->pdo))->enqueue('site_php', [
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::SITE_PHP, [
             'slug' => $slug,
             'settings' => $settings,
         ], (int) $site['id']);
@@ -953,25 +954,25 @@ final class App
 
         $status = (string) $site['status'];
 
-        if ($status !== 'running' && $status !== 'stopped') {
+        if ($status !== Instances::STATUS_RUNNING && $status !== Instances::STATUS_STOPPED) {
             $this->session->flash("Site '{$slug}' is busy (status: {$status}). Wait for the current job to end.", 'error');
             $this->redirect('/sites/' . $slug);
             return;
         }
 
-        if ($action === 'stop' && $status === 'stopped') {
+        if ($action === 'stop' && $status === Instances::STATUS_STOPPED) {
             $this->session->flash("Site '{$slug}' is already stopped.", 'ok');
             $this->redirect('/sites/' . $slug);
             return;
         }
 
-        if ($action === 'start' && $status === 'running') {
+        if ($action === 'start' && $status === Instances::STATUS_RUNNING) {
             $this->session->flash("Site '{$slug}' is already running.", 'ok');
             $this->redirect('/sites/' . $slug);
             return;
         }
 
-        $id = (new JobQueue($this->pdo))->enqueue('site_state', [
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::SITE_STATE, [
             'slug' => $slug,
             'action' => $action,
         ], (int) $site['id']);
@@ -991,7 +992,7 @@ final class App
             return;
         }
 
-        $id = (new JobQueue($this->pdo))->enqueue('measure_site', ['slug' => $slug], (int) $site['id']);
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::MEASURE_SITE, ['slug' => $slug], (int) $site['id']);
 
         $this->session->flash("Size job #{$id} is queued for '{$slug}'.", 'ok');
         $this->redirect('/jobs/' . $id);
@@ -1016,7 +1017,7 @@ final class App
         $keepFiles = !empty($_POST['keep_files']);
         $keepDb = !empty($_POST['keep_db']);
 
-        $id = (new JobQueue($this->pdo))->enqueue('delete_site', [
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::DELETE_SITE, [
             'slug' => $slug,
             'keep_files' => $keepFiles,
             'keep_db' => $keepDb,
@@ -1036,7 +1037,7 @@ final class App
             return;
         }
 
-        $id = (new JobQueue($this->pdo))->enqueue('backup_site', ['slug' => $slug], (int) $site['id']);
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::BACKUP_SITE, ['slug' => $slug], (int) $site['id']);
 
         $this->session->flash("Backup job #{$id} is queued for '{$slug}'.", 'ok');
         $this->redirect('/jobs/' . $id);
@@ -1090,7 +1091,7 @@ final class App
             }
         }
 
-        $id = (new JobQueue($this->pdo))->enqueue('restore_site', $payload, (int) $site['id']);
+        $id = (new JobQueue($this->pdo))->enqueue(JobTypes::RESTORE_SITE, $payload, (int) $site['id']);
 
         $this->session->flash("Restore job #{$id} is queued for '{$slug}'.", 'ok');
         $this->redirect('/jobs/' . $id);
@@ -1107,11 +1108,11 @@ final class App
         $allSites = (new Instances($this->pdo))->all();
         $sites = array_values(array_filter(
             $allSites,
-            static fn (array $site): bool => (string) $site['status'] === 'running'
+            static fn (array $site): bool => (string) $site['status'] === Instances::STATUS_RUNNING
         ));
         $stateSites = array_values(array_filter(
             $allSites,
-            static fn (array $site): bool => in_array((string) $site['status'], ['running', 'stopped'], true)
+            static fn (array $site): bool => in_array((string) $site['status'], [Instances::STATUS_RUNNING, Instances::STATUS_STOPPED], true)
         ));
 
         if ($values === []) {
@@ -1189,11 +1190,11 @@ final class App
                 $status = (string) $site['status'];
 
                 if ($kind === 'site') {
-                    if ($status !== 'running' && $status !== 'stopped') {
+                    if ($status !== Instances::STATUS_RUNNING && $status !== Instances::STATUS_STOPPED) {
                         $errors[] = "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end.";
                         continue;
                     }
-                } elseif ($status !== 'running') {
+                } elseif ($status !== Instances::STATUS_RUNNING) {
                     $errors[] = "Site '{$slug}' is not running (status: {$status}).";
                     continue;
                 }
@@ -1263,7 +1264,7 @@ final class App
         $inventory = new Inventory($this->pdo);
         $sites = array_values(array_filter(
             (new Instances($this->pdo))->all(),
-            static fn (array $site): bool => (string) $site['status'] === 'running'
+            static fn (array $site): bool => (string) $site['status'] === Instances::STATUS_RUNNING
         ));
 
         $onlyUpdates = ($_GET['updates'] ?? '') === '1';
@@ -1366,7 +1367,7 @@ final class App
                 $site = $instances->find($slug);
 
                 if ($site !== null) {
-                    $queue->enqueue('core_manage', ['slug' => $slug, 'action' => 'check'], (int) $site['id']);
+                    $queue->enqueue(JobTypes::CORE_MANAGE, ['slug' => $slug, 'action' => 'check'], (int) $site['id']);
                 }
             }
         }
@@ -1422,7 +1423,7 @@ final class App
             'job' => $job,
             'instance' => $instance,
             'log' => $this->jobLog($job),
-            'polling' => $status === 'queued' || $status === 'running',
+            'polling' => JobTypes::isActive($status),
         ]);
     }
 
@@ -1442,7 +1443,7 @@ final class App
             'id' => (int) $job['id'],
             'type' => (string) $job['type'],
             'status' => $status,
-            'finished' => $status === 'ok' || $status === 'error',
+            'finished' => JobTypes::isFinished($status),
             'error' => $job['error'],
             'log' => $this->jobLog($job),
         ]);

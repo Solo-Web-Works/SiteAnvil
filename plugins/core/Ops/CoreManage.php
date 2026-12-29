@@ -12,6 +12,7 @@ use SiteAnvil\Ops\Operation;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\Size;
 use SiteAnvil\Site\Wp;
@@ -42,19 +43,8 @@ final class CoreManage implements Operation
         }
 
         $instances = new Instances($pdo);
-        $instance = $instances->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
-
-        $status = (string) $instance['status'];
-
-        if ($status !== 'running' && $status !== 'stopped') {
-            throw new \RuntimeException(
-                "Site '{$slug}' is busy (status: {$status}). Wait for the current job to end."
-            );
-        }
+        $instance = $instances->findOrFail($slug);
+        Instances::assertIdle($instance);
 
         $path = SitePath::resolve($config, $instance);
 
@@ -124,11 +114,7 @@ final class CoreManage implements Operation
                 $log->warn('Core files are updated, but the database upgrade failed: ' . $e->getMessage());
             }
         } finally {
-            try {
-                Wp::chown($config, $log, $path);
-            } catch (\Throwable $e) {
-                $log->warn('Could not give the site files to the web user: ' . $e->getMessage());
-            }
+            SiteFiles::handBack($config, $log, $path);
 
             try {
                 Size::refresh(new Instances($pdo), $instance, $log, true);

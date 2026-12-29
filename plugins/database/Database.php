@@ -9,6 +9,7 @@ use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Plugins\BasePlugin;
+use SiteAnvil\Plugins\PluginCli;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Support\Release;
 
@@ -57,22 +58,10 @@ final class Database extends BasePlugin
 
     public function cli(array $args, Config $config): int
     {
-        $slug = '';
-
-        foreach ($args as $arg) {
-            if (str_starts_with($arg, '--')) {
-                fwrite(STDERR, "siteanvil: unknown option '{$arg}'." . PHP_EOL);
-
-                return 2;
-            }
-
-            if ($slug !== '') {
-                fwrite(STDERR, "siteanvil: unexpected argument '{$arg}'." . PHP_EOL);
-
-                return 2;
-            }
-
-            $slug = $arg;
+        try {
+            $slug = PluginCli::singleSlug($args);
+        } catch (\InvalidArgumentException $e) {
+            return PluginCli::error($e->getMessage());
         }
 
         try {
@@ -80,9 +69,7 @@ final class Database extends BasePlugin
                 $slug = Rules::slug($slug);
             }
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
-
-            return 2;
+            return PluginCli::error($e->getMessage());
         }
 
         try {
@@ -92,9 +79,7 @@ final class Database extends BasePlugin
                 $site = $instances->find($slug);
 
                 if ($site === null) {
-                    fwrite(STDERR, "siteanvil: no such site '{$slug}'." . PHP_EOL);
-
-                    return 1;
+                    return PluginCli::error("no such site '{$slug}'.", 1);
                 }
 
                 $this->printSite($site, $this->info($config, $site), $config);
@@ -114,9 +99,7 @@ final class Database extends BasePlugin
 
             return 0;
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
-
-            return 1;
+            return PluginCli::error($e->getMessage(), 1);
         }
     }
 

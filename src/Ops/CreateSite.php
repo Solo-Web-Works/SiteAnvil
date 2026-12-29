@@ -14,11 +14,11 @@ use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\Size;
+use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\SiteUser;
 use SiteAnvil\Site\Wp;
 use SiteAnvil\Support\Logger;
-use SiteAnvil\Support\Process;
 
 /**
  * Creates one WordPress site: database, files, wp-config.php, install, vhost and hosts line.
@@ -84,7 +84,7 @@ final class CreateSite implements Operation
             Database::create($admin, $dbName, $dbPass, $log);
             SiteUser::ensure($config, $slug, $log);
             $this->makeDirectory($log, $path);
-            Wp::chown($config, $log, $path);
+            SiteFiles::handBack($config, $log, $path, true);
 
             Wp::run($config, $log, $path, ['core', 'download', '--quiet'], self::WP_TIMEOUT);
             Wp::run($config, $log, $path, ['core', 'verify-checksums'], self::WP_TIMEOUT);
@@ -112,7 +112,7 @@ final class CreateSite implements Operation
             $pluginResult = $this->installPlugins($config, $log, $path, $plugins);
 
             Meta::write($slug, $domain, $php, $dbName, $path);
-            Wp::chown($config, $log, $path);
+            SiteFiles::handBack($config, $log, $path, true);
             (new Fpm($config))->install($slug, $php, $path, $log);
             $apache->install($slug, $domain, $path, $php, $log);
 
@@ -125,7 +125,7 @@ final class CreateSite implements Operation
             $log->info("Site size: {$size} bytes");
         } catch (\Throwable $e) {
             $log->error("Create failed for {$slug}: " . $e->getMessage());
-            $this->rollback($config, $log, $instances, $id, $slug, $path, $dbName, $php);
+            SiteRollback::run($config, $log, $instances, $id, $slug, $path, $dbName, $php);
             throw $e;
         }
 
@@ -180,62 +180,5 @@ final class CreateSite implements Operation
         }
 
         return ['ok' => $ok, 'failed' => $failed];
-    }
-
-    /** Best effort: log every failed step, never throw. */
-    private function rollback(
-        Config $config,
-        Logger $log,
-        Instances $instances,
-        int $id,
-        string $slug,
-        string $path,
-        string $dbName,
-        string $php = ''
-    ): void {
-        $log->warn("Rolling back site {$slug}");
-
-        try {
-            (new Apache($config))->remove($slug, $log);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: vhost not removed: ' . $e->getMessage());
-        }
-
-        if ($php !== '') {
-            try {
-                (new Fpm($config))->remove($slug, $php, $log);
-            } catch (\Throwable $e) {
-                $log->warn('Rollback: PHP-FPM pool not removed: ' . $e->getMessage());
-            }
-        }
-
-        try {
-            (new Hosts((string) $config->get('paths.hosts')))->remove($slug);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: hosts line not removed: ' . $e->getMessage());
-        }
-
-        if (is_dir($path)) {
-            $result = Process::run(['rm', '-rf', '--', $path], null, [], 120);
-            if (!$result->ok()) {
-                $log->warn('Rollback: files not removed: ' . $result->output());
-            } else {
-                $log->info("Rollback: removed {$path}");
-            }
-        }
-
-        SiteUser::remove($slug, $log);
-
-        try {
-            Database::drop(Db::admin($config), $dbName, $log);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: database not dropped: ' . $e->getMessage());
-        }
-
-        try {
-            $instances->delete($id);
-        } catch (\Throwable $e) {
-            $log->warn('Rollback: instance row not deleted: ' . $e->getMessage());
-        }
     }
 }

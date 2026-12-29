@@ -35,11 +35,7 @@ final class BackupSite implements Operation
         }
 
         $pdo = Db::connect($config);
-        $instance = (new Instances($pdo))->find($slug);
-
-        if ($instance === null) {
-            throw new \RuntimeException("Site '{$slug}' is not managed by siteanvil.");
-        }
+        $instance = (new Instances($pdo))->findOrFail($slug);
 
         $path = SitePath::resolve($config, $instance);
         $backupRoot = rtrim((string) $config->get('paths.backups'), '/');
@@ -89,7 +85,14 @@ final class BackupSite implements Operation
         $log->info("Backing up {$slug} into {$dir}");
 
         $this->dumpDatabase($config, $log, $path, $dir . '/.' . $base . '.sql', $dump);
-        $this->packFiles($log, $path, $files);
+
+        try {
+            $this->packFiles($log, $path, $files);
+        } catch (\Throwable $e) {
+            // No row will point at this dump, so do not keep it.
+            @unlink($dump);
+            throw $e;
+        }
 
         @chmod($files, 0640);
         @chmod($dump, 0640);
@@ -119,21 +122,26 @@ final class BackupSite implements Operation
             @unlink($tmp);
         }
 
-        Wp::run($config, $log, $path, ['db', 'export', $tmp, '--quiet'], self::DB_TIMEOUT);
+        try {
+            Wp::run($config, $log, $path, ['db', 'export', $tmp, '--quiet'], self::DB_TIMEOUT);
 
-        if (!is_file($tmp) || filesize($tmp) === 0) {
-            throw new \RuntimeException('The database export wrote no file.');
-        }
+            if (!is_file($tmp) || filesize($tmp) === 0) {
+                throw new \RuntimeException('The database export wrote no file.');
+            }
 
-        $result = Process::run(['gzip', '-9', $tmp], null, [], self::DB_TIMEOUT);
+            $result = Process::run(['gzip', '-9', $tmp], null, [], self::DB_TIMEOUT);
 
-        if (!$result->ok() || !is_file($tmp . '.gz')) {
+            if (!$result->ok() || !is_file($tmp . '.gz')) {
+                throw new \RuntimeException('gzip failed: ' . $result->output());
+            }
+
+            if (!rename($tmp . '.gz', $target)) {
+                throw new \RuntimeException("Cannot move the database dump to {$target}.");
+            }
+        } catch (\Throwable $e) {
             @unlink($tmp);
-            throw new \RuntimeException('gzip failed: ' . $result->output());
-        }
-
-        if (!rename($tmp . '.gz', $target)) {
-            throw new \RuntimeException("Cannot move the database dump to {$target}.");
+            @unlink($tmp . '.gz');
+            throw $e;
         }
 
         $log->info('Wrote database dump ' . basename($target));
@@ -144,6 +152,7 @@ final class BackupSite implements Operation
         $result = Process::run(['tar', '-czf', $target, '-C', dirname($path), basename($path)], null, [], self::FILE_TIMEOUT);
 
         if (!$result->ok() || !is_file($target) || filesize($target) === 0) {
+            @unlink($target);
             throw new \RuntimeException('tar failed: ' . $result->output());
         }
 

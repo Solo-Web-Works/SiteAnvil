@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace SiteAnvil\Plugins\Ssl;
 
 use PDO;
+use SiteAnvil\Cli\JobWaiter;
 use SiteAnvil\Config;
 use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\JobQueue;
+use SiteAnvil\JobTypes;
 use SiteAnvil\Plugins\BasePlugin;
+use SiteAnvil\Plugins\PluginCli;
 use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Plugins\Ssl\Ops\SslManage;
 use SiteAnvil\Site\Rules;
@@ -24,7 +27,7 @@ final class Ssl extends BasePlugin
 
     public function operations(): array
     {
-        return ['ssl_manage' => SslManage::class];
+        return [JobTypes::SSL_MANAGE => SslManage::class];
     }
 
     public function sitePanel(array $site, PDO $pdo): ?array
@@ -44,13 +47,7 @@ final class Ssl extends BasePlugin
             throw new \RuntimeException('Unknown SSL action. Use enable, disable or renew.');
         }
 
-        $status = (string) ($site['status'] ?? '');
-
-        if ($status !== 'running' && $status !== 'stopped') {
-            throw new \RuntimeException(
-                "Site '{$site['slug']}' is busy (status: {$status}). Wait for the current job to end."
-            );
-        }
+        Instances::assertIdle($site);
 
         $verb = match ($action) {
             'enable' => 'Enable HTTPS',
@@ -59,7 +56,7 @@ final class Ssl extends BasePlugin
         };
 
         return [
-            'job' => 'ssl_manage',
+            'job' => JobTypes::SSL_MANAGE,
             'payload' => ['slug' => (string) $site['slug'], 'action' => $action],
             'verb' => $verb,
         ];
@@ -115,61 +112,22 @@ final class Ssl extends BasePlugin
 
     public function cli(array $args, Config $config): int
     {
-        $noWait = in_array('--no-wait', $args, true);
-        $pos = [];
-
-        foreach ($args as $arg) {
-            if ($arg === '--no-wait') {
-                continue;
-            }
-
-            if (str_starts_with($arg, '--')) {
-                fwrite(STDERR, "siteanvil: unknown option '{$arg}'." . PHP_EOL);
-
-                return 2;
-            }
-
-            $pos[] = $arg;
+        try {
+            $parsed = PluginCli::parse($args, self::ACTIONS, 'SSL', 'ssl enable blog');
+        } catch (\InvalidArgumentException $e) {
+            return PluginCli::error($e->getMessage());
         }
 
-        $action = '';
-        $slug = '';
-
-        if (count($pos) === 2) {
-            $action = $pos[0];
-            $slug = $pos[1];
-        } elseif (count($pos) === 1) {
-            if (in_array($pos[0], self::ACTIONS, true)) {
-                $action = $pos[0];
-            } else {
-                $slug = $pos[0];
-            }
-        } elseif (count($pos) > 2) {
-            fwrite(STDERR, 'siteanvil: too many arguments.' . PHP_EOL);
-
-            return 2;
-        }
-
-        if ($action !== '' && !in_array($action, self::ACTIONS, true)) {
-            fwrite(STDERR, "siteanvil: unknown SSL action '{$action}'. Use enable, disable or renew." . PHP_EOL);
-
-            return 2;
-        }
-
-        if ($action !== '' && $slug === '') {
-            fwrite(STDERR, 'siteanvil: give a site name. Example: siteanvil ssl enable blog' . PHP_EOL);
-
-            return 2;
-        }
+        $action = $parsed['action'];
+        $slug = $parsed['slug'];
+        $noWait = $parsed['no_wait'];
 
         try {
             if ($slug !== '') {
                 $slug = Rules::slug($slug);
             }
         } catch (\RuntimeException $e) {
-            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
-
-            return 2;
+            return PluginCli::error($e->getMessage());
         }
 
         try {
@@ -182,9 +140,7 @@ final class Ssl extends BasePlugin
                     $site = $instances->find($slug);
 
                     if ($site === null) {
-                        fwrite(STDERR, "siteanvil: no such site '{$slug}'." . PHP_EOL);
-
-                        return 1;
+                        return PluginCli::error("no such site '{$slug}'.", 1);
                     }
 
                     $this->printSite($site, $plugins->state((int) $site['id'], 'ssl'));
@@ -208,21 +164,13 @@ final class Ssl extends BasePlugin
             $site = $instances->find($slug);
 
             if ($site === null) {
-                fwrite(STDERR, "siteanvil: no such site '{$slug}'." . PHP_EOL);
-
-                return 1;
+                return PluginCli::error("no such site '{$slug}'.", 1);
             }
 
-            $status = (string) $site['status'];
-
-            if ($status !== 'running' && $status !== 'stopped') {
-                fwrite(STDERR, "siteanvil: Site '{$slug}' is busy (status: {$status}). Wait for the current job to end." . PHP_EOL);
-
-                return 1;
-            }
+            Instances::assertIdle($site);
 
             $queue = new JobQueue($pdo);
-            $jobId = $queue->enqueue('ssl_manage', ['slug' => $slug, 'action' => $action], (int) $site['id']);
+            $jobId = $queue->enqueue(JobTypes::SSL_MANAGE, ['slug' => $slug, 'action' => $action], (int) $site['id']);
             echo "Queued job {$jobId} (ssl_manage) for '{$slug}'." . PHP_EOL;
 
             if ($noWait) {
@@ -231,7 +179,7 @@ final class Ssl extends BasePlugin
                 return 0;
             }
 
-            $code = $this->wait($queue, $jobId, 300);
+            $code = JobWaiter::wait($queue, $jobId, 300);
 
             if ($code === 0) {
                 $this->printSite($site, (new SitePlugins($pdo))->state((int) $site['id'], 'ssl'));
@@ -239,9 +187,7 @@ final class Ssl extends BasePlugin
 
             return $code;
         } catch (\Throwable $e) {
-            fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
-
-            return 1;
+            return PluginCli::error($e->getMessage(), 1);
         }
     }
 
@@ -303,55 +249,4 @@ final class Ssl extends BasePlugin
         }
     }
 
-    private function wait(JobQueue $queue, int $id, int $timeout): int
-    {
-        $deadline = time() + $timeout;
-        $waiting = false;
-
-        while (time() < $deadline) {
-            $job = $queue->find($id);
-
-            if ($job === null) {
-                fwrite(STDERR, "siteanvil: job {$id} vanished." . PHP_EOL);
-
-                return 1;
-            }
-
-            $status = (string) $job['status'];
-
-            if ($status === 'ok' || $status === 'error') {
-                if ($waiting) {
-                    echo PHP_EOL;
-                }
-
-                echo "Job {$id}: {$status}" . PHP_EOL;
-
-                if ($status === 'error') {
-                    echo 'Error: ' . (string) ($job['error'] ?? 'unknown') . PHP_EOL;
-                }
-
-                $logPath = (string) ($job['log_path'] ?? '');
-
-                if ($logPath !== '' && is_file($logPath)) {
-                    $all = file($logPath, FILE_IGNORE_NEW_LINES) ?: [];
-                    echo '--- ' . $logPath . ' ---' . PHP_EOL;
-                    echo implode(PHP_EOL, array_slice($all, -($status === 'ok' ? 12 : 25))) . PHP_EOL;
-                }
-
-                return $status === 'ok' ? 0 : 1;
-            }
-
-            if (!$waiting) {
-                echo 'Waiting for the worker';
-                $waiting = true;
-            }
-
-            echo '.';
-            sleep(1);
-        }
-
-        fwrite(STDERR, PHP_EOL . "Job {$id} is still running. Check: siteanvil job:show {$id}" . PHP_EOL);
-
-        return 1;
-    }
 }
