@@ -257,8 +257,22 @@ try {
     check('control vhost redirects HTTP to HTTPS', str_contains($controlTemplate, 'Redirect permanent / https://siteanvil.test/'));
     check('control vhost uses TLS and HSTS', str_contains($controlTemplate, 'SSLEngine on') && str_contains($controlTemplate, 'Strict-Transport-Security'));
     check('control vhost limits POST bodies to 64 KB', str_contains($controlTemplate, 'LimitRequestBody 65536'));
+    check(
+        'control vhost keeps the control plane on mod_php',
+        str_contains($controlTemplate, '<FilesMatch \.php$>')
+            && str_contains($controlTemplate, 'SetHandler application/x-httpd-php')
+    );
     check('control vhost allows larger Adminer imports', preg_match('#<Directory /srv/siteanvil/public/adminer>\s+LimitRequestBody 536870912#', $controlTemplate) === 1);
+    check(
+        'control vhost sets Adminer PHP upload and POST limits to 512M',
+        str_contains($controlTemplate, 'php_admin_value upload_max_filesize 512M')
+            && str_contains($controlTemplate, 'php_admin_value post_max_size 512M')
+    );
     $installer = (string) file_get_contents(dirname(__DIR__) . '/install/install.sh');
+    check(
+        'installer turns off the global PHP-FPM Apache handler',
+        str_contains($installer, 'a2disconf "php${PHP_VER}-fpm"')
+    );
     check('installer copies the runtime whitelist only', str_contains($installer, 'for item in bin src views public plugins sql etc systemd install licenses; do') && !str_contains($installer, 'rsync'));
     check('installer uses the shared release pins', str_contains($installer, 'src/Support/Release.php') && str_contains($installer, 'vendor/adminer'));
     check('installer creates the control-plane certificate', str_contains($installer, 'subjectAltName=DNS:siteanvil.test'));

@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-30 — Fix: Adminer import used the 8 MB PHP-FPM default
+
+On a host with the distro `php8.5-fpm.conf` Apache config enabled, its global `SetHandler` took over the control plane. The config tests for `mod_php8.c`, but PHP 8.5 loads `php_module`, so the test passed and the control plane ran in the default PHP-FPM pool. Adminer then used `/etc/php/8.5/fpm/php.ini` (`post_max_size = 8M`), not the control-plane mod_php config or the site's 64M pool. A 17 MB import failed with `POST Content-Length ... exceeds the limit of 8388608 bytes`.
+
+| File | Change |
+|---|---|
+| `etc/apache/siteanvil.test.conf` | Sets the mod_php handler explicitly for the control plane. Sets `upload_max_filesize` and `post_max_size` to 512M for `/adminer/`, matching `LimitRequestBody`. |
+| `install/install.sh` | Turns off the global `phpX.Y-fpm.conf` Apache config so site vhosts use their own sockets and the control plane stays on mod_php. |
+| `views/site_show.php` | Notes that the site PHP settings do not set the Adminer import limit. |
+| `tests/unit-security.php` | Checks the explicit mod_php handler, the Adminer PHP limits, and the installer `a2disconf`. |
+| `README.md` | Notes that Adminer uses the control-plane limit, not the per-site PHP settings, and documents the handler fix. |
+| `notes/audit-results.md` | Updates the unit test count to 159. |
+
+### Tests
+
+`php tests/unit-security.php` (159 passed), `php tests/license-check.php` (63 passed), `bash tests/security-regression.sh` (101 passed), `bash tests/web-security.sh` (69 passed).
+
+## 2026-12-29 — Fix: Job log viewer showed no lines
+
+The job page log stayed empty on the host. The web app only read the log after the job set `log_path` (at job end), and the root worker created job log files as `root:root` mode `0640`, so `www-data` could not read them. The WordPress admin password is not written to job logs or results by design (finding H-03); the site page now says how to set one.
+
+| File | Change |
+|---|---|
+| `src/Web/App.php` | `jobLog()` falls back to `logs/jobs/<id>.log` while a job runs and `log_path` is still empty. |
+| `src/Support/Logger.php` | Gives a new log file the group of its folder, so job logs written by the root worker are `root:www-data` mode `0640`. |
+| `install/install.sh` | Sets existing job log files to `root:www-data` mode `0640` on a rerun. |
+| `views/site_show.php` | Notes that the WordPress admin password is not stored or shown, and points to the README steps to set one. |
+| `tests/web-security.sh` | Checks that a running job JSON response includes log lines before the job ends. |
+
+### Tests
+
+`php tests/unit-security.php`, `php tests/license-check.php`, `bash tests/security-regression.sh`, `bash tests/web-security.sh`.
+
 ## 2026-12-29 — Maintainability stage 8 (remaining partial fixes)
 
 This stage closes the partial findings from `notes/audit-results.md`: N-08 (audit log outside the state database), N-09 (Adminer open rate limit), R-02 (central payload guard), R-04 (one chown rule), R-06 (central job type and status constants), R-09 (one rollback helper) and R-10 (shared shortener, plugin CLI parser, inventory mapping and retention cutoff). R-05 and S3-08 stay partial by design (plugin manifest cache and auto-discovery). No new runtime dependency was added.

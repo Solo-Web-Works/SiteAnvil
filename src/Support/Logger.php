@@ -25,6 +25,15 @@ final class Logger
         }
 
         @chmod($path, 0640);
+
+        // Take the folder group, so a log written by the root worker stays readable
+        // by the control-plane web user (root:www-data 0640) when the folder says so.
+        $group = @filegroup($dir);
+
+        if ($group !== false) {
+            @chgrp($path, $group);
+        }
+
         $this->handle = $handle;
     }
 

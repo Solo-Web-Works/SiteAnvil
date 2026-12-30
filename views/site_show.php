@@ -45,6 +45,8 @@
     <div><dt>Created</dt><dd><?= e(fmt_time((string) $site['created_at'])) ?></dd></div>
 </dl>
 
+<p class="muted">The WordPress admin password is not stored or shown. To set one, use WP-CLI as the site user. See README, "site create".</p>
+
 <h2>PHP settings</h2>
 <p class="muted">These values apply to this site only. Saving queues a job; PHP-FPM reloads in a moment.</p>
 <form method="post" action="/sites/<?= e($site['slug']) ?>/php" class="form">
@@ -61,7 +63,7 @@
     <label>post_max_size
         <input type="text" name="post_max_size" value="<?= e($phpSettings['post_max_size']) ?>" maxlength="8" pattern="\d+[KMGkmg]" required>
     </label>
-    <p class="muted">Use a number with a unit: K, M or G. Example: 256M. post_max_size must be at least upload_max_filesize. Defaults: 256M, 30 seconds, 64M, 64M.</p>
+    <p class="muted">Use a number with a unit: K, M or G. Example: 256M. post_max_size must be at least upload_max_filesize. Defaults: 256M, 30 seconds, 64M, 64M. These values apply to the site. Adminer database imports use the control-plane limit (512 MB).</p>
     <button type="submit" class="btn">Save PHP settings</button>
 </form>
 

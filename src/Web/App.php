@@ -1452,11 +1452,14 @@ final class App
     /** @param array<string, mixed> $job */
     private function jobLog(array $job): string
     {
-        return LogTail::read(
-            isset($job['log_path']) ? (string) $job['log_path'] : null,
-            $this->logDir() . '/jobs',
-            300
-        );
+        $path = isset($job['log_path']) ? (string) $job['log_path'] : '';
+
+        // log_path is only set when the job ends. Read the expected file while it runs.
+        if ($path === '' && isset($job['id'])) {
+            $path = $this->logDir() . '/jobs/' . (int) $job['id'] . '.log';
+        }
+
+        return LogTail::read($path, $this->logDir() . '/jobs', 300);
     }
 
     private function logDir(): string

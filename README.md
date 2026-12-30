@@ -53,7 +53,7 @@ sudo -u www-data php /srv/siteanvil/bin/siteanvil doctor   # optional: web user 
 php bin/siteanvil doctor                                   # uses config/config.php
 ```
 
-The install script also installs `php-fpm` for the server PHP version, enables the Apache `proxy`, `proxy_fcgi`, `ssl`, `headers` and `rewrite` modules, and writes the PHP-FPM pool and the vhost of every existing site. It installs pinned WP-CLI 3.0.1 and Adminer 6.3.4 with SHA-256 checks, writes a self-signed control-plane certificate in `/etc/siteanvil/tls/`, and copies only runtime files from the source tree. The first install prints the control plane password for the user `admin`. It is not shown again. To set a new one, sign in, open **Account**, and change it there. Without a browser:
+The install script also installs `php-fpm` for the server PHP version, enables the Apache `proxy`, `proxy_fcgi`, `ssl`, `headers` and `rewrite` modules, turns off the global `phpX.Y-fpm.conf` Apache handler so the control plane stays on mod_php, and writes the PHP-FPM pool and the vhost of every existing site. It installs pinned WP-CLI 3.0.1 and Adminer 6.3.4 with SHA-256 checks, writes a self-signed control-plane certificate in `/etc/siteanvil/tls/`, and copies only runtime files from the source tree. The first install prints the control plane password for the user `admin`. It is not shown again. To set a new one, sign in, open **Account**, and change it there. Without a browser:
 
 ```bash
 sudo /srv/siteanvil/bin/siteanvil user:passwd admin
@@ -117,7 +117,7 @@ Each site runs PHP in its own PHP-FPM pool, not in mod_php. This gives each site
 - `pm.max_children` defaults to 5 (config `fpm.max_children`).
 - PHP errors from the site go to `<site>/logs/error.log`, the same file as before.
 
-The control plane `siteanvil.test` still runs on mod_php, so it keeps working without a pool. Creating a site needs PHP-FPM for the requested PHP version. If `php-fpm` is missing for a version, the create job fails with a clear message and rolls back.
+The control plane `siteanvil.test` still runs on mod_php, so it keeps working without a pool. The control vhost sets the mod_php handler explicitly, and the installer turns off the global `phpX.Y-fpm.conf` handler. Each site vhost sets its own PHP-FPM socket. Creating a site needs PHP-FPM for the requested PHP version. If `php-fpm` is missing for a version, the create job fails with a clear message and rolls back.
 
 To move existing sites to their own pools, run the installer again or:
 
@@ -397,7 +397,7 @@ CHANGELOG.md           file-by-file change log
 - The job queue has 200 queued jobs overall and 10 pending jobs per site. An identical pending job returns the existing job id instead of adding a new row. When the worker starts, jobs left in `running` by an earlier worker become errors with a clear message.
 - A backup stops when the site already has `backups.max_per_site` rows or when free disk space is under `backups.min_free_mb`. A version scan makes at most 20 wordpress.org lookups; later items keep their cached version.
 - Account password changes become a signed `set_password` job. The web login cannot write `users.password_hash`. Use the new password after the worker runs. Sessions that are already open stay open, so sign out on a shared computer.
-- Every control-plane POST request except `/adminer/` imports is limited to 64 KB at Apache and in PHP. Larger requests get a 413 error. `/adminer/` allows request bodies up to 512 MB for database imports; PHP still applies the `upload_max_filesize` and `post_max_size` values in `/etc/php/<version>/apache2/php.ini`.
+- Every control-plane POST request except `/adminer/` imports is limited to 64 KB at Apache. Larger requests get a 413 error. The control vhost sets the mod_php handler explicitly and the installer turns off the global `phpX.Y-fpm.conf` handler, so the control plane uses `/etc/php/<version>/apache2/php.ini` and its session settings. For `/adminer/`, Apache and the vhost's PHP settings allow request bodies, uploads and POST data up to 512 MB (`LimitRequestBody`, `upload_max_filesize`, `post_max_size`). Adminer runs in the control plane, not in the site PHP-FPM pool, so the per-site PHP settings do not change its import limit.
 - Site route names use the same bounds as `Rules::slug`: 2 to 32 characters, start with a letter, and end with a letter or digit. Other names return 404.
 - SSL certificates are self-signed and stored in `/etc/siteanvil/ssl` (root-only). They protect nothing against a hostile network. Do not treat them as production HTTPS.
 - Site logs shown on the site page come from `<site>/logs/` only, up to the last 80 lines. `LogTail` and `SitePath` reject symlinked log paths, and the vhost refuses dotfiles and the logs folder.
@@ -437,7 +437,7 @@ Hardening and docs: input checks with clear messages, a 64 KB limit on POST bodi
 
 ## M7 done
 
-- **Per-site PHP settings**: each site has its own `memory_limit`, `max_execution_time`, `upload_max_filesize` and `post_max_size` (migration `006_php_settings.sql`). The site page has a **PHP settings** form, and the CLI has `siteanvil site:php`. A change is a `site_php` job: it validates the values, saves them, writes the site pool and reloads PHP-FPM. A failed write puts the old values back.
+- **Per-site PHP settings**: each site has its own `memory_limit`, `max_execution_time`, `upload_max_filesize` and `post_max_size` (migration `006_php_settings.sql`). The site page has a **PHP settings** form, and the CLI has `siteanvil site:php`. A change is a `site_php` job: it validates the values, saves them, writes the site pool and reloads PHP-FPM. A failed write puts the old values back. These values apply to the site's PHP-FPM pool only. Adminer runs in the control plane, so database imports use the control-plane limit (512 MB).
 
 ## M8 done
 

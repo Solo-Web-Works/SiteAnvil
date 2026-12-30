@@ -118,6 +118,8 @@ install -d -m 0770 -o root -g www-data /var/lib/siteanvil/sessions
 chown root:www-data "$LOG_DIR" "$LOG_DIR/jobs"
 chown root:root "$BACKUP_DIR" "$BACKUP_DIR/state"
 chmod 0750 "$LOG_DIR" "$LOG_DIR/jobs"
+# Older job logs may be root:root; the web app shows them in the job page.
+find "$LOG_DIR/jobs" -mindepth 1 -maxdepth 1 -type f -name '*.log' -exec chown root:www-data {} + -exec chmod 0640 {} +
 # The audit trail is a JSON-lines file outside the state database. The web app
 # and the root worker append to it; it is never truncated on a rerun.
 touch "$LOG_DIR/audit.log"
@@ -416,6 +418,10 @@ for mod in headers proxy proxy_fcgi ssl rewrite; do
         a2enmod "$mod" >/dev/null
     fi
 done
+# The control plane runs on mod_php. The PHP-FPM package's phpX.Y-fpm.conf
+# sets a global FPM handler that can take over the control plane. Site vhosts
+# set their own socket, so turn the global handler off.
+a2disconf "php${PHP_VER}-fpm" >/dev/null 2>&1 || true
 install -m 0644 "$APP_DIR/etc/apache/siteanvil.test.conf" /etc/apache2/sites-available/siteanvil.test.conf
 a2ensite siteanvil.test >/dev/null
 if ! apache2ctl configtest; then

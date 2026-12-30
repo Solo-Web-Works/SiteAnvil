@@ -170,6 +170,14 @@ hasre "dashboard CSP has base-uri none" "base-uri 'none'" "$HDR"
 hasre "dashboard CSP has object-src none" "object-src 'none'" "$HDR"
 has "dashboard has a new site link" 'href="/sites/new"' "$BODY"
 
+# 3a. A running job shows its log before log_path is set at job end.
+$MD "INSERT INTO jobs (type, payload, status, started_at) VALUES ('ping', '{}', 'running', NOW())"
+LOG_JOB="$($MD "SELECT MAX(id) FROM jobs WHERE type='ping' AND status='running'")"
+printf '[test] live log line\n' > "$T/logs/jobs/$LOG_JOB.log"
+req "$JAR" "$BASE/jobs/$LOG_JOB.json"
+has "running job JSON includes log lines before finish" 'live log line' "$BODY"
+$MD "DELETE FROM jobs WHERE id=$LOG_JOB"
+
 # 3b. Site route names use the same bounds as Rules::slug.
 LONG_SLUG="$(printf 'a%.0s' $(seq 1 40))"
 req "$JAR" "$BASE/sites/$LONG_SLUG"
