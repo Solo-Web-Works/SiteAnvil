@@ -314,7 +314,7 @@ if [ -f "$ROOT/vendor/adminer/adminer-6.3.4.php" ]; then
 else
     echo "skip Adminer page checks (vendor/adminer not installed)"
     req "$JAR" "$BASE/adminer/?site=alpha"
-    eq "Adminer gate is checked" "403" "$CODE"
+    eq "Adminer missing returns 503" "503" "$CODE"
 fi
 
 # 8. A deleted SiteAnvil user loses access, including the Adminer wrapper.

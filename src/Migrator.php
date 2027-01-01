@@ -16,7 +16,11 @@ final class Migrator
     /** @return list<string> */
     public function pending(): array
     {
-        $this->ensureTable();
+        // The web user can read the schema table but cannot create it.
+        if (!$this->tableExists()) {
+            $this->ensureTable();
+        }
+
         $done = $this->applied();
 
         $pending = [];
@@ -68,6 +72,18 @@ final class Migrator
     private function dir(): string
     {
         return Config::root() . '/sql';
+    }
+
+    private function tableExists(): bool
+    {
+        try {
+            // MariaDB does not accept a bound parameter in SHOW TABLES LIKE.
+            $stmt = $this->pdo->query("SHOW TABLES LIKE 'schema_migrations'");
+
+            return $stmt !== false && $stmt->fetchColumn() !== false;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private function ensureTable(): void

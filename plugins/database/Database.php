@@ -113,7 +113,7 @@ final class Database extends BasePlugin
         if (!$ok) {
             return [[
                 'Adminer',
-                'warn',
+                'fail',
                 'not installed; run: sudo bash install/install.sh',
             ]];
         }

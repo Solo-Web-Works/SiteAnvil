@@ -451,7 +451,10 @@ CRON
 chmod 0644 /etc/cron.d/siteanvil-backup-prune
 
 say "Doctor"
-SITEANVIL_CONFIG="$CONF_DIR/config.php" php "$APP_DIR/bin/siteanvil" doctor || true
+if ! SITEANVIL_CONFIG="$CONF_DIR/config.php" php "$APP_DIR/bin/siteanvil" doctor; then
+    echo "Doctor found failed checks. Fix them, then run: sudo /srv/siteanvil/bin/siteanvil doctor" >&2
+    exit 1
+fi
 
 cat <<'DONE'
 

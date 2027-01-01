@@ -38,18 +38,27 @@ Status: **M10 (database plugin) plus security hardening**. Login, dashboard, new
 - `siteanvil versions <site...>` (or `--all`) — scan the plugins and themes of the sites and print a table with the installed version, the latest wordpress.org version and the state. It waits for the scan jobs. The web page is <https://siteanvil.test/versions>.
 - `siteanvil job:list` and `siteanvil job:show <id>` — the queue and one job with the end of its log.
 - `siteanvil user:create <name>`, `siteanvil user:passwd <name>`, `siteanvil user:list` — control plane logins. Without `--password=` they make a random 20-character password and print it.
-- `siteanvil doctor` — checks PHP, the zip and mbstring extensions, the pinned WP-CLI checksum and version, Apache, the control-plane TLS key, that `www-data` can read the config and reach the state database, the database, MariaDB root socket authentication and a live root login with no password, the site tools, the schema, the Adminer checksum, and that the old sudo helper and rule are gone.
+- `siteanvil doctor` — checks PHP extensions, the pinned WP-CLI checksum and version, Apache, PHP-FPM, the control-plane TLS key, that `www-data` can read the config and reach the state database, the state database, MariaDB root socket authentication and a live root login with no password, site tools, schema and pending migrations, the Adminer checksum, config/log/backup permissions, the worker unit user, the release record, and that the old sudo helper and rule are gone. Run it as root for all checks. As `www-data` it gives a limited view: root-only checks show warnings and the exit code stays 0 when nothing failed.
 - `siteanvil db:migrate` — applies `sql/*.sql` once each.
-- `install/install.sh` — installs the code, the PHP zip extension, the database and its limited web login, the worker service, the admin login, the `siteanvil.test` vhost, the hosts line, the daily state backup, the daily backup cleanup, and the per-site pools. It removes the old sudo helper and rule if they exist.
+- `install/install.sh` — installs the code, the PHP zip extension, the database and its limited web login, the worker service, the admin login, the `siteanvil.test` vhost, the hosts line, the daily state backup, the daily backup cleanup, and the per-site pools. It removes the old sudo helper and rule if they exist. It runs `doctor` at the end and exits 1 when a check fails.
 
 ## Install
 
 The install script needs root. Run it once, then check the result. If the source folder still has the old name, rename it first with `mv ~/wp-dev ~/siteanvil`.
 
+First install the server packages. SiteAnvil uses the Apache PHP module, PHP 8.5 and MariaDB 11.8 from Ubuntu 26.04 LTS:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y apache2 mariadb-server php8.5 libapache2-mod-php8.5 php8.5-mysql php8.5-mbstring php8.5-xml
+```
+
+The installer adds the PHP zip extension and `php8.5-fpm`, enables the Apache modules, and installs the pinned WP-CLI and Adminer files.
+
 ```bash
 cd ~/siteanvil
 sudo bash install/install.sh
-sudo -u www-data php /srv/siteanvil/bin/siteanvil doctor   # optional: web user view
+sudo -u www-data php /srv/siteanvil/bin/siteanvil doctor   # optional: web user limited view
 php bin/siteanvil doctor                                   # uses config/config.php
 ```
 

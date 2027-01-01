@@ -17,17 +17,18 @@ use SiteAnvil\Support\Release;
 final class Wp
 {
     /** @param list<string> $args */
-    public static function run(Config $config, Logger $log, string $path, array $args, int $timeout = 300): void
+    public static function run(Config $config, Logger $log, string $path, array $args, int $timeout = 300, ?string $stdoutFile = null): void
     {
-        self::output($config, $log, $path, $args, $timeout);
+        self::output($config, $log, $path, $args, $timeout, $stdoutFile);
     }
 
     /**
      * Run wp-cli and return its standard output. Throws on a non-zero exit.
+     * When $stdoutFile is set, the root process opens that file and the child writes to it.
      *
      * @param list<string> $args
      */
-    public static function output(Config $config, Logger $log, string $path, array $args, int $timeout = 300): string
+    public static function output(Config $config, Logger $log, string $path, array $args, int $timeout = 300, ?string $stdoutFile = null): string
     {
         $wp = (string) $config->get('paths.wp_cli');
         $expected = (string) $config->get('paths.wp_cli_sha256', Release::WP_CLI_SHA256);
@@ -63,7 +64,7 @@ final class Wp
 
         $log->info('$ wp ' . Redact::command($args));
 
-        $result = Process::run($command, $path, $env, $timeout);
+        $result = Process::run($command, $path, $env, $timeout, $stdoutFile);
 
         if (!$result->ok()) {
             $label = implode(' ', array_slice($args, 0, 2));

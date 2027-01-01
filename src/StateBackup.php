@@ -23,6 +23,32 @@ final class StateBackup
             throw new \RuntimeException("Cannot create state backup directory {$dir}.");
         }
 
+        // Two cron or manual runs must not pick the same file name and overwrite each other.
+        $lockFile = $dir . '/.state-backup.lock';
+        $lock = @fopen($lockFile, 'c');
+
+        if ($lock === false) {
+            throw new \RuntimeException("Cannot open state backup lock {$lockFile}.");
+        }
+
+        @chmod($lockFile, 0600);
+
+        if (!flock($lock, LOCK_EX)) {
+            fclose($lock);
+            throw new \RuntimeException('Cannot lock the state backup folder.');
+        }
+
+        try {
+            return self::runLocked($config, $log, $dir);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /** @return array{path: string, size_bytes: int, removed: list<string>} */
+    private static function runLocked(Config $config, Logger $log, string $dir): array
+    {
         $bin = self::dumpBinary();
 
         if ($bin === null) {

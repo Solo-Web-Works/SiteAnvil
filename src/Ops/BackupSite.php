@@ -123,7 +123,11 @@ final class BackupSite implements Operation
         }
 
         try {
-            Wp::run($config, $log, $path, ['db', 'export', $tmp, '--quiet'], self::DB_TIMEOUT);
+            // WP-CLI runs as the site user, which cannot enter the root-only backup folder.
+            // Send the dump to stdout and let root open the file inside the backup folder.
+            @touch($tmp);
+            @chmod($tmp, 0600);
+            Wp::run($config, $log, $path, ['db', 'export', '-', '--quiet'], self::DB_TIMEOUT, $tmp);
 
             if (!is_file($tmp) || filesize($tmp) === 0) {
                 throw new \RuntimeException('The database export wrote no file.');

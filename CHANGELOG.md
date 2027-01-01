@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-12-31 — Fix: deployment smoke tests on a clean VM
+
+Ran the release-gate deployment smoke tests (D-01 to D-06 and D-08) on a clean Ubuntu 26.04.1 VM with Apache 2.4, PHP 8.5 mod_php and MariaDB 11.8. The tests found these issues:
+
+- Site backup failed when the site user could not write into the root-only backup folder. `siteanvil backup blog` ran `wp db export <file>` in `/var/backups/siteanvil/<slug>`, which is `0700 root:root`, so MariaDB returned `Permission denied`.
+- `doctor` failed on MariaDB 11.8 with `Undefined array key "host"` and rejected the Ubuntu default root login (`mysql_native_password` with `authentication_string='invalid'` plus `unix_socket` in `auth_or`).
+- `doctor` as `www-data` tried a root database login and a schema `CREATE`, and reported false failures for root-only hosts and backup paths.
+- Concurrent `state:backup` runs could pick the same file name and overwrite each other.
+- `install/install.sh` hid doctor failures with `|| true`.
+- `tests/web-security.sh` failed in a clean clone without ignored `vendor/adminer` (the missing Adminer file returns `503`, not `403`).
+
+| File | Change |
+|---|---|
+| `src/Site/Wp.php` | `run()` and `output()` accept an optional stdout file and pass it to `Process::run()`. |
+| `src/Ops/BackupSite.php` | Creates the `0600` database dump temp file as root, then runs `wp db export - --quiet` with stdout redirected to that file. The site user no longer writes into the backup folder. |
+| `src/Cli/Doctor.php` | Reads `Host AS host`; accepts a disabled native root password (`authentication_string='invalid'`) only as a socket login and still runs the live no-password root probe; adds release, config permission, log permission, backup permission and worker unit checks; missing Adminer is a fail row; non-root runs show limited-view warnings and do not fail on root-only checks. |
+| `src/Migrator.php` | Uses a plain `SHOW TABLES LIKE 'schema_migrations'` because MariaDB rejects a bound parameter there. The web user no longer falls through to `CREATE` and gets a false schema failure. |
+| `src/StateBackup.php` | Takes an exclusive `flock` on the state backup folder; keeps the unique suffix check. |
+| `install/install.sh` | Exits 1 with a clear message when doctor reports a failed check. |
+| `plugins/database/Database.php` | Missing Adminer is a fail check, not a warning. |
+| `tests/fixtures/fake-wp` | Writes `wp db export -` to stdout so the backup path is covered by `tests/security-regression.sh`. |
+| `tests/web-security.sh` | The no-Adminer branch expects `503` so the suite passes offline in a clean clone. |
+| `README.md` | Adds the Ubuntu 26.04 prerequisite package command and updates the doctor and installer notes. |
+| `notes/audit-results.md` | Records the D-01 to D-06 and D-08 results and the remaining release-tag blocker. |
+
+### Deployment smoke test results
+
+- **D-01 pass:** fresh install from a clean tagged release tarball on a clean Ubuntu 26.04 VM. Doctor 0 failed, 0 warnings after the first state backup. Login, create site `smoke` (WordPress HTTP 200, 12 tables, vhost, pool, socket, hosts line, `--admin_password=***` in the job log, no password in the job result), and delete cleanup all passed.
+- **D-02 pass:** installer rerun preserved users, two sites, SSL state, custom PHP settings, jobs, hosts and admin login. Backup creation passed after the fix. A second rerun was a no-op and kept the backup.
+- **D-03 pass:** installed tree whitelist, no world permissions, config/log/backup/TLS/unit modes, pinned WP-CLI and Adminer hashes, RELEASE record and version display passed.
+- **D-04 pass:** services active and enabled after boot; worker restarts after `kill -9`; a second worker exits 1 with `another worker is already running`.
+- **D-05 pass:** tampered/missing WP-CLI and Adminer, pending migration, wrong PHP-FPM version, missing Apache tool, openssl, tar/gzip, pdo_mysql/zip/mbstring, unwritable hosts, passwordless MariaDB root, insecure config/log/backup modes, non-root worker unit and doctor output secret checks all produced the expected rows and exit codes. `www-data` doctor exits 0 with limited-view warnings; root gives the full checks. The installer exited 1 when doctor failed.
+- **D-06 pass:** cron-like `env -i` state backup and prune worked; old state and site backups were removed and fresh ones kept; concurrent state backups made two distinct valid gzip files with no overwrite; no temp folders or secrets were left.
+- **D-07 not run:** no old WP Dev install exists (non-blocking).
+- **D-08 dry run passed; official tag blocked:** all tracked PHP files pass `php -l`; shell scripts pass `bash -n` and ShellCheck 0 warnings; license 63, unit 159, security-regression 101 and web-security 69 checks pass (54 in a clean clone without ignored vendor). A temporary clean clone with tag `v0.12.0-m10` built twice with the same SHA-256, excluded `.git`, `.tmp`, `notes`, `tests`, `vendor` and local config, and installed cleanly; `/srv/siteanvil/RELEASE` showed `tag=v0.12.0-m10 dirty=no` and doctor listed the release with 0 failed, 0 warnings. The real repository still has no tag and these fixes are uncommitted.
+
+### Tests
+
+`php tests/unit-security.php` (159 passed), `php tests/license-check.php` (63 passed), `bash tests/security-regression.sh` (101 passed), `bash tests/web-security.sh` (69 passed with Adminer, 54 passed in a clean clone), `sudo bash tests/root-isolation.sh` (5 passed on the VM), and the D-01 to D-06 checks above on the VM.
+
 ## 2026-12-30 — Fix: Adminer import used the 8 MB PHP-FPM default
 
 On a host with the distro `php8.5-fpm.conf` Apache config enabled, its global `SetHandler` took over the control plane. The config tests for `mod_php8.c`, but PHP 8.5 loads `php_module`, so the test passed and the control plane ran in the default PHP-FPM pool. Adminer then used `/etc/php/8.5/fpm/php.ini` (`post_max_size = 8M`), not the control-plane mod_php config or the site's 64M pool. A 17 MB import failed with `POST Content-Length ... exceeds the limit of 8388608 bytes`.

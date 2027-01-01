@@ -44,7 +44,11 @@ case "$1 $2" in
         ;;
     "db export")
         [ -f wp-backup-fail ] && { echo "Error: database export failed." >&2; exit 1; }
-        printf -- '-- fake dump\nCREATE TABLE wp_options (id int);\n' > "$3"
+        if [ "$3" = "-" ]; then
+            printf -- '-- fake dump\nCREATE TABLE wp_options (id int);\n'
+        else
+            printf -- '-- fake dump\nCREATE TABLE wp_options (id int);\n' > "$3"
+        fi
         ;;
     "db import")
         [ -f "$3" ] || { echo "Error: dump not found: $3" >&2; exit 1; }
