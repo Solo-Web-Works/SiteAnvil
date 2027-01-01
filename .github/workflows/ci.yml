@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install test packages
+        run: |
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          export DEBIAN_FRONTEND=noninteractive
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            php-cli php-mysql php-mbstring php-zip mariadb-server shellcheck
+
+      - name: PHP syntax
+        run: |
+          git ls-files '*.php' | while IFS= read -r file; do
+            php -l "$file" >/dev/null
+          done
+          php -l bin/siteanvil >/dev/null
+          echo "PHP syntax ok"
+
+      - name: Shell syntax
+        run: |
+          bash -n install/install.sh
+          for file in tests/*.sh tests/fixtures/fake-wp; do
+            bash -n "$file"
+          done
+          echo "Shell syntax ok"
+
+      - name: ShellCheck
+        run: |
+          shellcheck -S warning install/install.sh install/build-release.sh tests/*.sh tests/fixtures/fake-wp
+          echo "ShellCheck ok"
+
+      - name: License and SBOM checks
+        run: php tests/license-check.php
+
+      - name: Secret scan
+        run: |
+          if git grep -nE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}' -- .; then
+            echo "Possible secret in the repository." >&2
+            exit 1
+          fi
+          echo "No obvious secrets found"
+
+      - name: Unit tests
+        run: php tests/unit-security.php
+
+      - name: Integration tests
+        run: bash tests/security-regression.sh
+
+      - name: Web security tests
+        run: bash tests/web-security.sh
+
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install PHP
+        run: |
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          export DEBIAN_FRONTEND=noninteractive
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends php-cli
+
+      - name: Build release
+        run: bash install/build-release.sh --out dist
+
+      - name: Upload release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: siteanvil-release
+          path: |
+            dist/siteanvil-*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error

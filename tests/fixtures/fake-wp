@@ -1,0 +1,107 @@
+#!/bin/sh
+# Stand-in for wp-cli in the tests. It writes what the real wp-cli would write.
+# Never pass real secrets to this file in a production check.
+printf '%s\n' "$*" >> "${WP_CALLS:-$PWD/wp-calls.log}"
+if [ -n "${WP_UID_LOG:-}" ]; then
+    printf '%s\n' "$(id -u):$(id -g)" >> "$WP_UID_LOG"
+fi
+if [ "$2" = "verify-checksums" ] && { [ -n "${WP_VERIFY_FAIL:-}" ] || [ -f "$PWD/wp-verify-fail" ]; }; then
+    echo "Error: checksum verification failed." >&2
+    exit 1
+fi
+
+case "$1 $2" in
+    "core download")
+        touch wp-blog-header.php index.php wp-load.php wp-config-sample.php
+        ;;
+    "config create")
+        db=""; user=""; pass=""; host=""
+        for a in "$@"; do
+            case "$a" in
+                --dbname=*) db="${a#--dbname=}" ;;
+                --dbuser=*) user="${a#--dbuser=}" ;;
+                --dbpass=*) pass="${a#--dbpass=}" ;;
+                --dbhost=*) host="${a#--dbhost=}" ;;
+            esac
+        done
+        {
+            printf "<?php\n"
+            printf "define('DB_NAME', '%s');\n" "$db"
+            printf "define('DB_USER', '%s');\n" "$user"
+            printf "define('DB_PASSWORD', '%s');\n" "$pass"
+            printf "define('DB_HOST', '%s');\n" "$host"
+        } > wp-config.php
+        ;;
+    "config set")
+        name="$3"; value="$4"
+        if [ -f wp-config.php ]; then
+            grep -v "define('$name'" wp-config.php > wp-config.tmp
+            printf "define('%s', '%s');\n" "$name" "$value" >> wp-config.tmp
+            mv wp-config.tmp wp-config.php
+        else
+            printf "<?php\ndefine('%s', '%s');\n" "$name" "$value" > wp-config.php
+        fi
+        ;;
+    "db export")
+        [ -f wp-backup-fail ] && { echo "Error: database export failed." >&2; exit 1; }
+        if [ "$3" = "-" ]; then
+            printf -- '-- fake dump\nCREATE TABLE wp_options (id int);\n'
+        else
+            printf -- '-- fake dump\nCREATE TABLE wp_options (id int);\n' > "$3"
+        fi
+        ;;
+    "db import")
+        [ -f "$3" ] || { echo "Error: dump not found: $3" >&2; exit 1; }
+        ;;
+    "plugin install"|"plugin activate"|"plugin deactivate"|"plugin update"|"plugin delete"|"theme install"|"theme activate"|"theme delete")
+        case "$3" in
+            bad-*|missing-*|broken-*) echo "Error: $1 $2 $3 failed." >&2; exit 1 ;;
+        esac
+        ;;
+    "plugin list")
+        cat <<'JSON'
+[{"name":"akismet","title":"Akismet Anti-spam","status":"inactive","version":"5.7.2"},{"name":"classic-editor","title":"Classic Editor","status":"active","version":"1.5"},{"name":"custom-thing","title":"Custom Thing","status":"inactive","version":"0.1"}]
+JSON
+        ;;
+    "theme list")
+        cat <<'JSON'
+[{"name":"twentytwentyfour","title":"Twenty Twenty-Four","status":"active","version":"1.7"}]
+JSON
+        ;;
+    "core version")
+        if [ -f wp-core-version ]; then
+            cat wp-core-version
+        else
+            echo "6.7.2"
+        fi
+        ;;
+    "core check-update")
+        if [ -f wp-core-version ] && [ -f wp-core-latest ]; then
+            cur="$(cat wp-core-version)"
+            latest="$(cat wp-core-latest)"
+            if [ "$cur" != "$latest" ]; then
+                printf '[{"version":"%s","update_type":"minor","locale":"en_US"}]\n' "$latest"
+            else
+                printf '[]\n'
+            fi
+        else
+            printf '[]\n'
+        fi
+        ;;
+    "core update")
+        if [ -f wp-core-fail-update ]; then
+            echo "Error: update failed." >&2
+            exit 1
+        fi
+        if [ -f wp-core-latest ]; then
+            cp wp-core-latest wp-core-version
+        fi
+        ;;
+    "core update-db")
+        if [ -f wp-core-fail-db ]; then
+            echo "Error: database upgrade failed." >&2
+            exit 1
+        fi
+        ;;
+esac
+exit 0

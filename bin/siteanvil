@@ -1,0 +1,18 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+use SiteAnvil\Cli\Kernel;
+use SiteAnvil\Config;
+
+try {
+    $config = Config::load();
+} catch (Throwable $e) {
+    fwrite(STDERR, 'siteanvil: ' . $e->getMessage() . PHP_EOL);
+    exit(2);
+}
+
+exit((new Kernel($config))->run($argv));

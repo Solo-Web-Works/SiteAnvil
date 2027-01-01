@@ -1,0 +1,9 @@
+{
+    "id": "core",
+    "name": "Core updates",
+    "description": "Check the WordPress core version of each site and update it to the latest release.",
+    "version": "1.0.0",
+    "command": "core",
+    "page": true,
+    "class": "SiteAnvil\\Plugins\\Core\\Core"
+}

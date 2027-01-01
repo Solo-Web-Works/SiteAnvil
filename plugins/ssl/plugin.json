@@ -1,0 +1,9 @@
+{
+    "id": "ssl",
+    "name": "SSL",
+    "description": "Self-signed HTTPS for each site: one certificate per site, port 443 in the vhost, and a renew action.",
+    "version": "1.0.0",
+    "command": "ssl",
+    "page": true,
+    "class": "SiteAnvil\\Plugins\\Ssl\\Ssl"
+}

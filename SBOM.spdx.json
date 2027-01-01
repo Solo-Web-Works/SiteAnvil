@@ -1,0 +1,169 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "siteanvil-0.12.0-m10",
+  "documentNamespace": "https://siteanvil.invalid/spdx/siteanvil-0.12.0-m10",
+  "creationInfo": {
+    "created": "2026-12-29T00:00:00Z",
+    "creators": [
+      "Tool: siteanvil-license-check"
+    ]
+  },
+  "packages": [
+    {
+      "name": "siteanvil",
+      "SPDXID": "SPDXRef-Package-siteanvil",
+      "versionInfo": "0.12.0-m10",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "name": "wp-cli",
+      "SPDXID": "SPDXRef-Package-wp-cli",
+      "versionInfo": "3.0.1",
+      "downloadLocation": "https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar",
+      "filesAnalyzed": false,
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161"
+        }
+      ],
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/wp-cli/wp-cli@v3.0.1"
+        }
+      ]
+    },
+    {
+      "name": "adminer",
+      "SPDXID": "SPDXRef-Package-adminer",
+      "versionInfo": "6.3.4",
+      "downloadLocation": "https://github.com/vrana/adminer/releases/download/v6.3.4/adminer-6.3.4.php",
+      "filesAnalyzed": false,
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "97c850d110c9b3207ccdea5f83c6314f2e4faacff2607e9d9d143ac89a826b70"
+        }
+      ],
+      "licenseConcluded": "Apache-2.0 OR GPL-2.0-only",
+      "licenseDeclared": "Apache-2.0 OR GPL-2.0-only",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/vrana/adminer@v6.3.4"
+        }
+      ]
+    },
+    {
+      "name": "wordpress",
+      "SPDXID": "SPDXRef-Package-wordpress",
+      "versionInfo": "NOASSERTION",
+      "downloadLocation": "https://wordpress.org/",
+      "filesAnalyzed": false,
+      "licenseConcluded": "GPL-2.0-or-later",
+      "licenseDeclared": "GPL-2.0-or-later",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "name": "Inter font (bundled subset)",
+      "SPDXID": "SPDXRef-Package-inter-font",
+      "versionInfo": "bundled",
+      "packageFileName": "public/assets/fonts/inter-latin.woff2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90"
+        }
+      ],
+      "licenseConcluded": "OFL-1.1",
+      "licenseDeclared": "OFL-1.1",
+      "copyrightText": "Copyright 2020 The Inter Project Authors"
+    },
+    {
+      "name": "Space Grotesk font (bundled subset)",
+      "SPDXID": "SPDXRef-Package-space-grotesk-font",
+      "versionInfo": "bundled",
+      "packageFileName": "public/assets/fonts/space-grotesk-latin.woff2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "0640890476fc1198ab4de571fb658de443c4d85b66466ec09534a8737ab1ce9d"
+        }
+      ],
+      "licenseConcluded": "OFL-1.1",
+      "licenseDeclared": "OFL-1.1",
+      "copyrightText": "Copyright 2020 The Space Grotesk Project Authors"
+    },
+    {
+      "name": "Space Mono font (bundled subset)",
+      "SPDXID": "SPDXRef-Package-space-mono-font",
+      "versionInfo": "bundled",
+      "packageFileName": "public/assets/fonts/space-mono-latin.woff2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "fb4a81a2d0a893e5c38c394a7e716a1cef0b24610a0af49c96f6d529bd66bf2b"
+        }
+      ],
+      "licenseConcluded": "OFL-1.1",
+      "licenseDeclared": "OFL-1.1",
+      "copyrightText": "Copyright 2016 The Space Mono Project Authors"
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-siteanvil"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-siteanvil",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-wp-cli"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-siteanvil",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-adminer"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-siteanvil",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-wordpress"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-siteanvil",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-inter-font"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-siteanvil",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-space-grotesk-font"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-siteanvil",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-space-mono-font"
+    }
+  ]
+}
