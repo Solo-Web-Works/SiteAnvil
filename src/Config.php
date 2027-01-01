@@ -37,7 +37,7 @@ final class Config
             'wp_cli_sha256' => Release::WP_CLI_SHA256,
         ],
         'web' => [
-            'base_url' => 'https://siteanvil.test',
+            'base_url' => 'https://siteanvil.local',
         ],
         'owner' => [
             'user' => 'www-data',
@@ -46,6 +46,13 @@ final class Config
         'sites' => [
             'domain_suffix' => 'test',
             'php_version' => '8.5',
+        ],
+        'mdns' => [
+            'enabled' => true,
+            'suffix' => 'local',
+            'publish' => '/usr/bin/avahi-publish',
+            'ip' => '/usr/sbin/ip',
+            'interval' => 5,
         ],
         'backups' => [
             'retention_days' => Retention::DEFAULT_DAYS,

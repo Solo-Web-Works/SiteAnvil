@@ -9,6 +9,7 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Domain;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
@@ -35,8 +36,7 @@ final class CreateSite implements Operation
         $config = Config::load();
         $slug = Rules::slug($payload['slug'] ?? null);
 
-        $suffix = (string) $config->get('sites.domain_suffix');
-        $domain = $slug . '.' . $suffix;
+        $domain = Domain::for($config, $slug);
         $path = SitePath::forCreate($config, $slug);
         $php = Rules::phpVersion($payload['php_version'] ?? $config->get('sites.php_version'));
         $dbName = Rules::dbName($slug);

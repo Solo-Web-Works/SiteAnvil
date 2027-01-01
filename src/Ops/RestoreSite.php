@@ -11,6 +11,7 @@ use SiteAnvil\Db;
 use SiteAnvil\Instances;
 use SiteAnvil\Site\Apache;
 use SiteAnvil\Site\Database;
+use SiteAnvil\Site\Domain;
 use SiteAnvil\Site\Fpm;
 use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Meta;
@@ -162,7 +163,7 @@ final class RestoreSite implements Operation
      */
     private function asNew(Config $config, Logger $log, PDO $pdo, Instances $instances, array $backup, array $source, string $asSlug): array
     {
-        $domain = $asSlug . '.' . (string) $config->get('sites.domain_suffix');
+        $domain = Domain::for($config, $asSlug);
         $path = SitePath::forCreate($config, $asSlug);
         $php = Rules::phpVersion($source['php_version']);
         $dbName = Rules::dbName($asSlug);

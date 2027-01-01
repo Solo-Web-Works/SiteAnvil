@@ -241,6 +241,7 @@ final class Doctor
             function_exists('posix_geteuid') ? (string) (posix_getpwuid(posix_geteuid())['name'] ?? 'unknown') : 'unknown'
         );
         $rows[] = $this->workerServiceCheck();
+        $rows[] = $this->mdnsCheck();
 
         $rows[] = $this->databaseCheck();
         $rows[] = $this->databaseAdminCheck();
@@ -576,11 +577,13 @@ final class Doctor
             }
         }
 
-        $workerLog = $root . '/worker.log';
-        if (is_file($workerLog)) {
-            $mode = (int) (@fileperms($workerLog) & 0777);
-            if (($mode & 0077) !== 0 || @fileowner($workerLog) !== 0) {
-                $bad[] = sprintf('%s mode %04o (root-only)', $workerLog, $mode);
+        foreach (['worker.log', 'mdns.log'] as $serviceLog) {
+            $path = $root . '/' . $serviceLog;
+            if (is_file($path)) {
+                $mode = (int) (@fileperms($path) & 0777);
+                if (($mode & 0077) !== 0 || @fileowner($path) !== 0) {
+                    $bad[] = sprintf('%s mode %04o (root-only)', $path, $mode);
+                }
             }
         }
 
@@ -672,6 +675,55 @@ final class Doctor
         }
 
         return $this->row('worker service', self::OK, 'worker unit runs as root');
+    }
+
+    /** mDNS publishing needs avahi-publish, avahi-daemon and the SiteAnvil publisher service. */
+    private function mdnsCheck(): array
+    {
+        if (!$this->config->get('mdns.enabled', true)) {
+            return $this->row('mDNS publish', self::OK, 'disabled in config');
+        }
+
+        $publish = (string) $this->config->get('mdns.publish', '/usr/bin/avahi-publish');
+
+        if ($publish === '' || !is_executable($publish)) {
+            return $this->row(
+                'mDNS publish',
+                self::WARN,
+                'avahi-publish missing; run: sudo apt install avahi-daemon avahi-utils && sudo bash install/install.sh'
+            );
+        }
+
+        $systemctl = (string) $this->config->get('fpm.systemctl', '/usr/bin/systemctl');
+        $avahi = $this->serviceActive($systemctl, 'avahi-daemon.service');
+        $publisher = $this->serviceActive($systemctl, 'siteanvil-mdns.service');
+
+        if (!$avahi || !$publisher) {
+            $down = [];
+            if (!$avahi) {
+                $down[] = 'avahi-daemon';
+            }
+            if (!$publisher) {
+                $down[] = 'siteanvil-mdns';
+            }
+
+            return $this->row(
+                'mDNS publish',
+                self::WARN,
+                'not active: ' . implode(', ', $down) . '; run: sudo systemctl enable --now avahi-daemon siteanvil-mdns'
+            );
+        }
+
+        return $this->row('mDNS publish', self::OK, 'avahi-daemon and siteanvil-mdns are active');
+    }
+
+    private function serviceActive(string $systemctl, string $service): bool
+    {
+        try {
+            return \SiteAnvil\Support\Process::run([$systemctl, 'is-active', '--quiet', $service], null, [], 10)->ok();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** @return list<string> */

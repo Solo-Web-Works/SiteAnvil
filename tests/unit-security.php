@@ -14,7 +14,9 @@ use SiteAnvil\Ops\Payload;
 use SiteAnvil\Ops\Registry;
 use SiteAnvil\Ops\SiteRollback;
 use SiteAnvil\Plugins\PluginCli;
+use SiteAnvil\Site\Domain;
 use SiteAnvil\Site\Hosts;
+use SiteAnvil\Site\Mdns;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\SiteFiles;
@@ -206,6 +208,57 @@ try {
     check('hosts has old domain', $hosts->has('old.test'));
     check('hosts does not have removed domain', !$hosts->has('blog.test'));
 
+    // mDNS: new sites use .local, mDNS off falls back to .test, names and command.
+    $mdnsConfig = new Config([
+        'web' => ['base_url' => 'https://dash.local'],
+        'mdns' => ['publish' => $tmp . '/fake-publish', 'ip' => $tmp . '/fake-ip', 'interval' => 1],
+        'sites' => ['domain_suffix' => 'test'],
+    ]);
+    check('new site domain uses the mDNS .local suffix by default', Domain::for($mdnsConfig, 'blog') === 'blog.local');
+    check('new site domain uses .test when mDNS is off', Domain::for(new Config(['mdns' => ['enabled' => false]]), 'blog') === 'blog.test');
+    check('custom mDNS suffix is accepted', Domain::for(new Config(['mdns' => ['suffix' => 'dev.local']]), 'blog') === 'blog.dev.local');
+    check('mDNS suffix outside .local is rejected', throws(static fn () => Domain::suffix(new Config(['mdns' => ['suffix' => 'example.com']]))));
+
+    $mdns = new Mdns($mdnsConfig);
+    $names = $mdns->names([
+        ['domain' => 'shop.local', 'status' => 'running'],
+        ['domain' => 'blog.local', 'status' => 'running'],
+        ['domain' => 'stopped.local', 'status' => 'stopped'],
+        ['domain' => 'old.test', 'status' => 'running'],
+        ['domain' => "bad\n.local", 'status' => 'running'],
+    ]);
+    check('mDNS names cover the dashboard and running .local sites only', $names === ['blog.local', 'dash.local', 'shop.local']);
+    check(
+        'mDNS command publishes the name without a reverse entry',
+        $mdns->command('blog.local', '192.0.2.10') === [$tmp . '/fake-publish', '-a', '-R', 'blog.local', '192.0.2.10']
+    );
+    check('mDNS command rejects a bad address', throws(static fn () => $mdns->command('blog.local', 'not-an-ip')));
+
+    $fakeIp = $tmp . '/fake-ip';
+    file_put_contents($fakeIp, "#!/bin/sh\necho '1.1.1.1 via 192.0.2.1 dev eth0 src 192.0.2.10 uid 0'\n");
+    chmod($fakeIp, 0755);
+    check('mDNS address reads the default-route source', $mdns->address() === '192.0.2.10');
+
+    $pubLog = $tmp . '/pub.log';
+    $fakePublish = $tmp . '/fake-publish';
+    file_put_contents($fakePublish, "#!/bin/sh\necho \"start \$*\" >> '{$pubLog}'\nexec sleep 30\n");
+    chmod($fakePublish, 0755);
+    $mdns->reconcile(['blog.local', 'dash.local'], '192.0.2.10');
+    $logText = '';
+    for ($i = 0; $i < 40; $i++) {
+        $logText = is_file($pubLog) ? (string) file_get_contents($pubLog) : '';
+        if (substr_count($logText, 'start ') >= 2) {
+            break;
+        }
+        usleep(50000);
+    }
+    check(
+        'mDNS reconcile starts one publisher per name with the same address',
+        str_contains($logText, 'start -a -R blog.local 192.0.2.10')
+            && str_contains($logText, 'start -a -R dash.local 192.0.2.10')
+    );
+    $mdns->stopAll();
+
     // Process output cap and timeout redaction.
     $big = Process::run(['/usr/bin/php', '-r', 'echo str_repeat("x", 2000000);'], null, [], 30);
     check('Process caps output', strlen($big->stdout) <= 1048576 + 32 && str_contains($big->stdout, '[output truncated]'));
@@ -255,6 +308,11 @@ try {
     check('site vhost has fixed permalink rewrite', str_contains($siteTemplate, 'RewriteRule . /index.php [L]'));
     $controlTemplate = (string) file_get_contents(dirname(__DIR__) . '/etc/apache/siteanvil.test.conf');
     check('control vhost redirects HTTP to HTTPS', str_contains($controlTemplate, 'Redirect permanent / https://siteanvil.test/'));
+    check('control vhost redirects the .local name to HTTPS', str_contains($controlTemplate, 'Redirect permanent / https://siteanvil.local/'));
+    check(
+        'control vhost serves the .local dashboard name and keeps .test',
+        str_contains($controlTemplate, 'ServerName siteanvil.local') && str_contains($controlTemplate, 'ServerAlias siteanvil.test')
+    );
     check('control vhost uses TLS and HSTS', str_contains($controlTemplate, 'SSLEngine on') && str_contains($controlTemplate, 'Strict-Transport-Security'));
     check('control vhost limits POST bodies to 64 KB', str_contains($controlTemplate, 'LimitRequestBody 65536'));
     check(
@@ -275,7 +333,22 @@ try {
     );
     check('installer copies the runtime whitelist only', str_contains($installer, 'for item in bin src views public plugins sql etc systemd install licenses; do') && !str_contains($installer, 'rsync'));
     check('installer uses the shared release pins', str_contains($installer, 'src/Support/Release.php') && str_contains($installer, 'vendor/adminer'));
-    check('installer creates the control-plane certificate', str_contains($installer, 'subjectAltName=DNS:siteanvil.test'));
+    check(
+        'installer creates the control-plane certificate for both names',
+        str_contains($installer, 'subjectAltName=DNS:siteanvil.local,DNS:siteanvil.test')
+    );
+    check(
+        'installer installs and starts the mDNS publisher',
+        str_contains($installer, 'avahi-daemon avahi-utils') && str_contains($installer, 'siteanvil-mdns.service')
+    );
+    check('installer adds the .local dashboard hosts line', str_contains($installer, '127.0.0.1 siteanvil.local # siteanvil'));
+    check(
+        'installer makes the service logs root-only',
+        str_contains($installer, 'for service_log in worker.log mdns.log; do')
+            && str_contains($installer, 'chmod 0600 "$LOG_DIR/$service_log"')
+    );
+    $mdnsUnit = (string) @file_get_contents(dirname(__DIR__) . '/systemd/siteanvil-mdns.service');
+    check('mDNS service runs the mdns command as root', str_contains($mdnsUnit, 'siteanvil mdns') && str_contains($mdnsUnit, 'User=root'));
 
     // Session idle and absolute time limits.
     $now = 1_000_000;

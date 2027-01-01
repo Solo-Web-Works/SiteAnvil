@@ -136,6 +136,16 @@ if [[ "$HAS_OLD" -eq 1 ]]; then
     fi
 fi
 
+# Service logs are opened by systemd. Create them root-only so the first write
+# does not leave a world-readable file, and fix an older file's mode on rerun.
+for service_log in worker.log mdns.log; do
+    if [[ ! -f "$LOG_DIR/$service_log" ]]; then
+        touch "$LOG_DIR/$service_log"
+    fi
+    chown root:root "$LOG_DIR/$service_log"
+    chmod 0600 "$LOG_DIR/$service_log"
+done
+
 say "Code copy"
 # Copy only runtime files. Never copy .git, .tmp, notes, tests, logs, config/config.php
 # or an unverified vendor tree. Remove stale files left by older installs.
@@ -314,8 +324,12 @@ if [[ ! -f "$CONF_DIR/config.php" ]]; then
     chmod 0640 "$CONF_DIR/config.php"
 fi
 
-# Existing configs used the old http URL. The control plane now redirects to HTTPS.
-sed -i "s|'http://siteanvil.test'|'https://siteanvil.test'|g" "$CONF_DIR/config.php"
+# Existing configs used the old http URL or the .test dashboard name. The control plane
+# now redirects to HTTPS and has the mDNS name siteanvil.local.
+sed -i \
+    -e "s|'http://siteanvil.test'|'https://siteanvil.local'|g" \
+    -e "s|'https://siteanvil.test'|'https://siteanvil.local'|g" \
+    "$CONF_DIR/config.php"
 
 say "Config permissions"
 # www-data must read the config to reach the state database. It holds no root password.
@@ -390,17 +404,36 @@ systemctl daemon-reload
 systemctl enable --now siteanvil-worker
 systemctl restart siteanvil-worker
 
+say "mDNS"
+# Avahi publishes the dashboard and each site .local name on the local network.
+if ! command -v avahi-publish >/dev/null 2>&1 || ! command -v avahi-daemon >/dev/null 2>&1; then
+    echo "Installing avahi-daemon and avahi-utils (mDNS names for sites)."
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq avahi-daemon avahi-utils \
+        || echo "Could not install avahi-daemon and avahi-utils. Sites still work through the hosts file." >&2
+fi
+systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
+install -m 0644 "$APP_DIR/systemd/siteanvil-mdns.service" /etc/systemd/system/siteanvil-mdns.service
+systemctl daemon-reload
+systemctl enable --now siteanvil-mdns
+systemctl restart siteanvil-mdns
+
 say "Control TLS"
 # The control plane serves HTTPS with a local self-signed certificate.
 TLS_DIR="$CONF_DIR/tls"
 TLS_CERT="$TLS_DIR/cert.pem"
 TLS_KEY="$TLS_DIR/key.pem"
 install -d -m 0700 -o root -g root "$TLS_DIR"
-if [[ ! -f "$TLS_CERT" || ! -f "$TLS_KEY" ]] || ! openssl x509 -in "$TLS_CERT" -noout -checkend 2592000 >/dev/null 2>&1; then
+TLS_SAN=""
+if [[ -f "$TLS_CERT" ]]; then
+    TLS_SAN="$(openssl x509 -in "$TLS_CERT" -noout -text 2>/dev/null || true)"
+fi
+if [[ ! -f "$TLS_CERT" || ! -f "$TLS_KEY" ]] \
+    || ! openssl x509 -in "$TLS_CERT" -noout -checkend 2592000 >/dev/null 2>&1 \
+    || [[ "$TLS_SAN" != *"DNS:siteanvil.local"* ]]; then
     rm -f "$TLS_CERT" "$TLS_KEY"
     if ! openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 \
         -keyout "$TLS_KEY" -out "$TLS_CERT" \
-        -subj '/CN=siteanvil.test' -addext 'subjectAltName=DNS:siteanvil.test' >/dev/null 2>&1; then
+        -subj '/CN=siteanvil.local' -addext 'subjectAltName=DNS:siteanvil.local,DNS:siteanvil.test' >/dev/null 2>&1; then
         echo "Could not create the control-plane certificate with openssl." >&2
         exit 1
     fi
@@ -432,9 +465,12 @@ fi
 # A restart is needed after a2enmod, so the proxy modules are in use.
 systemctl restart apache2
 
-say "Hosts entry"
+say "Hosts entries"
 if ! grep -q 'siteanvil\.test' /etc/hosts; then
     echo '127.0.0.1 siteanvil.test # siteanvil' >> /etc/hosts
+fi
+if ! grep -q 'siteanvil\.local' /etc/hosts; then
+    echo '127.0.0.1 siteanvil.local # siteanvil' >> /etc/hosts
 fi
 
 say "Site PHP-FPM pools"
@@ -459,9 +495,10 @@ fi
 cat <<'DONE'
 
 Install finished.
-  Control plane: https://siteanvil.test
+  Control plane: https://siteanvil.local
   Logs:          /var/log/siteanvil/
   Worker log:    /var/log/siteanvil/worker.log
+  mDNS log:      /var/log/siteanvil/mdns.log
 
 If doctor shows failures, fix them and run: sudo /srv/siteanvil/bin/siteanvil doctor
 DONE

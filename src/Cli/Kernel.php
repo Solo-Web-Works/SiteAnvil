@@ -16,7 +16,9 @@ use SiteAnvil\JobTypes;
 use SiteAnvil\Migrator;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Site\Apache;
+use SiteAnvil\Site\Domain;
 use SiteAnvil\Site\Fpm;
+use SiteAnvil\Site\Mdns;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\SiteFiles;
@@ -46,6 +48,7 @@ final class Kernel
             'job:show' => $this->jobShow($args),
             'job:ping' => $this->jobPing(),
             'worker' => $this->worker($args),
+            'mdns' => $this->mdns(),
             'site' => $this->site($args),
             'site:vhost' => $this->siteVhost($args),
             'site:php' => $this->sitePhp($args),
@@ -104,6 +107,7 @@ final class Kernel
           job:show ID       Show one job and the end of its log.
           job:ping          Queue a ping job. The worker runs it.
           worker            Run queued jobs. Use --once for one job, --loop to keep going.
+          mdns              Run the mDNS name publisher. The siteanvil-mdns service runs this.
           user:create NAME  Add a control plane login. Prints a password when you do not give one.
           user:passwd NAME  Set a new password for a login.
           user:list         List the control plane logins.
@@ -130,8 +134,8 @@ final class Kernel
           core blog                 Show the core version of one site.
           core check blog           Read the installed version and the latest wordpress.org version.
           core update blog          Update WordPress core and upgrade its database.
-          The web pages are https://siteanvil.test/plugins, /plugins/ssl and /plugins/core
-          Turn a plugin on or off at https://siteanvil.test/plugins or with plugin:enable/disable.
+          The web pages are https://siteanvil.local/plugins, /plugins/ssl and /plugins/core
+          Turn a plugin on or off at https://siteanvil.local/plugins or with plugin:enable/disable.
 
         Site logs:
           Each site writes logs/error.log and logs/access.log in its own folder.
@@ -150,13 +154,13 @@ final class Kernel
           Plugin actions: install, activate, deactivate, update, remove.
           Theme actions: install, activate, remove.
           Remove deletes the plugin or theme files. An active theme is not deleted.
-          For many sites at once, use the web page: https://siteanvil.test/bulk
+          For many sites at once, use the web page: https://siteanvil.local/bulk
           The Bulk page also starts or stops many sites at once (kind: site).
 
         Versions:
           versions blog             Scan one site and print the installed and wordpress.org versions.
           versions --all            Scan every running site.
-          The web page is https://siteanvil.test/versions
+          The web page is https://siteanvil.local/versions
 
         Examples:
           siteanvil doctor
@@ -447,6 +451,11 @@ final class Kernel
         return 0;
     }
 
+    private function mdns(): int
+    {
+        return (new Mdns($this->config))->serve();
+    }
+
     /** @param list<string> $args */
     private function site(array $args): int
     {
@@ -532,6 +541,7 @@ final class Kernel
 
         try {
             $slug = Rules::slug($slug);
+            $url = 'http://' . Domain::for($this->config, $slug);
             $payload = [
                 'slug' => $slug,
                 'admin_user' => Rules::adminUser($options['admin_user']),
@@ -548,7 +558,7 @@ final class Kernel
             return 2;
         }
 
-        return $this->queueSiteJob(JobTypes::CREATE_SITE, $payload, $options['wait'], $slug, 'http://' . $slug . '.' . $this->config->get('sites.domain_suffix'));
+        return $this->queueSiteJob(JobTypes::CREATE_SITE, $payload, $options['wait'], $slug, $url);
     }
 
     /** @param list<string> $args */
@@ -1380,7 +1390,7 @@ final class Kernel
         $status = JobWaiter::wait($queue, $id, $timeout);
 
         if ($status === 0 && $url !== null) {
-            echo PHP_EOL . "Open {$url} in a browser (the hosts file points it to this server)." . PHP_EOL;
+            echo PHP_EOL . "Open {$url} in a browser. mDNS or the hosts file points it to this server." . PHP_EOL;
         }
 
         return $status;

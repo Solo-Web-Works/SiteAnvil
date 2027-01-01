@@ -185,6 +185,8 @@ has "vhost denies dotfiles" "Require all denied" "$(cat "$VHOST" 2>/dev/null)"
 has "vhost ignores .htaccess overrides" "AllowOverride None" "$(cat "$VHOST" 2>/dev/null)"
 hasnt "vhost does not allow .htaccess overrides" "AllowOverride All" "$(cat "$VHOST" 2>/dev/null)"
 has "vhost has fixed WordPress rewrite rule" "RewriteRule . /index.php [L]" "$(cat "$VHOST" 2>/dev/null)"
+has "vhost uses the mDNS site name" "ServerName blog.local" "$(cat "$VHOST" 2>/dev/null)"
+has "hosts line uses the mDNS site name" "127.0.0.1 blog.local # siteanvil:blog" "$(cat "$T/hosts" 2>/dev/null)"
 has "site create verifies WordPress core checksums" "core verify-checksums" "$(cat "$CALLS" 2>/dev/null)"
 
 OUT="$(php bin/siteanvil plugin install blog classic-editor 2>&1)"; RC=$?
@@ -222,12 +224,12 @@ eq "newline PHP version fails site:vhost" "1" "$RC"
 has "PHP version error is clear" "PHP version" "$OUT"
 eq "pool did not change on bad PHP version" "$POOL_BEFORE" "$(cat "$POOL")"
 hasnt "pool has no injected user" "user=root" "$(cat "$POOL")"
-$MD "UPDATE instances SET php_version='8.5', domain='blog.test\nRequire all granted' WHERE slug='blog'"
+$MD "UPDATE instances SET php_version='8.5', domain='blog.local\nRequire all granted' WHERE slug='blog'"
 OUT="$(php bin/siteanvil site:vhost blog 2>&1)"; RC=$?
 eq "newline domain fails site:vhost" "1" "$RC"
 has "domain error is clear" "domain" "$OUT"
 eq "vhost did not change on bad domain" "$VHOST_BEFORE" "$(cat "$VHOST")"
-$MD "UPDATE instances SET domain='blog.test' WHERE slug='blog'"
+$MD "UPDATE instances SET domain='blog.local' WHERE slug='blog'"
 OUT="$(php bin/siteanvil site:vhost blog 2>&1)"; RC=$?
 eq "valid site:vhost succeeds again" "0" "$RC"
 
@@ -307,7 +309,7 @@ OUT="$(php bin/siteanvil site delete blog 2>&1)"; RC=$?
 eq "site delete exit" "0" "$RC"
 HOSTS_NOW="$(cat "$T/hosts")"
 has "delete keeps the blog-old hosts line" "old.test # siteanvil:blog-old" "$HOSTS_NOW"
-hasnt "delete removes the blog hosts line" "blog.test # siteanvil:blog" "$HOSTS_NOW"
+hasnt "delete removes the blog hosts line" "blog.local # siteanvil:blog" "$HOSTS_NOW"
 [ ! -e "$T/www/blog" ] && pass "delete removes site directory" || fail "delete removes site directory"
 
 # --- State backup permissions and temp cleanup

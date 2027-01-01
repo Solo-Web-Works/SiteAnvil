@@ -1,5 +1,37 @@
 # Changelog
 
+## 2027-01-01 — Fix: service logs root-only after install
+
+`doctor` failed with `log permissions /var/log/siteanvil/worker.log mode 0644 (root-only)` after an install. Systemd opens the `StandardOutput=append` log files itself, so `UMask=0077` on the unit did not make the new files root-only. The installer now creates `worker.log` and `mdns.log` with mode `0600` and owner `root:root`, and fixes an existing file's mode on rerun. `doctor` checks the mDNS log too.
+
+| File | Change |
+|---|---|
+| `install/install.sh` | Creates `worker.log` and `mdns.log` as `root:root` mode `0600` before the services start, and resets the mode on rerun. |
+| `src/Cli/Doctor.php` | Checks `mdns.log` as well as `worker.log` for root-only mode. |
+| `README.md` | Corrects the security note: job logs are `0640`; worker and mDNS logs are `0600`. |
+| `tests/unit-security.php` | Checks the installer log-mode step. |
+
+## 2027-01-01 — Feature: mDNS site names with Avahi
+
+New sites now use `<slug>.local` and the dashboard answers on `siteanvil.local`, so workstations on the same local network open them without hosts file edits. Avahi (`avahi-daemon`) publishes the names, and a new `siteanvil-mdns` service keeps one `avahi-publish -a -R` process per running site plus the dashboard, each with the server's current LAN IPv4 address. `.test` stays available for manual hosts-file setups: set `mdns.enabled` to `false` and new sites use `sites.domain_suffix` (`test`) as before. Existing sites keep their stored domain.
+
+| File | Change |
+|---|---|
+| `src/Site/Domain.php` | Picks the suffix for new sites: `mdns.suffix` (`local`) when mDNS is on, `sites.domain_suffix` (`test`) when off. Validates the suffix; mDNS suffixes must be `local` or end in `.local`. |
+| `src/Site/Mdns.php` | Avahi publisher. Publishes the dashboard host and every running `.local` site on the current IPv4 address (`ip -4 route get 1.1.1.1`), stops names for stopped or deleted sites, retries after Avahi restarts or name collisions, and skips the server's own `<hostname>.local`. |
+| `src/Config.php` | Adds the `mdns` section (`enabled`, `suffix`, `publish`, `ip`, `interval`). Changes the default `web.base_url` to `https://siteanvil.local`. |
+| `src/Ops/CreateSite.php`, `src/Ops/RestoreSite.php`, `src/Cli/Kernel.php`, `src/Web/App.php` | Use `Domain::for()` for new site domains and the new-site form hint; add the `siteanvil mdns` command and update CLI URLs and the create message. |
+| `src/Cli/Doctor.php` | Adds the `mDNS publish` check: Avahi command present, `avahi-daemon` and `siteanvil-mdns` active; reports `disabled in config` when off. |
+| `systemd/siteanvil-mdns.service` | New root service that runs `siteanvil mdns` and logs to `/var/log/siteanvil/mdns.log`. |
+| `install/install.sh` | Installs and starts `avahi-daemon` and `avahi-utils`, installs and starts the `siteanvil-mdns` service, adds the `siteanvil.local` hosts line, updates configs that use the old `.test` dashboard URL, and makes the control certificate cover `siteanvil.local` and `siteanvil.test` (regenerates an old certificate without the `.local` name). |
+| `etc/apache/siteanvil.test.conf` | Adds the `siteanvil.local` HTTP-to-HTTPS redirect and serves both `siteanvil.local` and `siteanvil.test` on port 443. |
+| `tests/unit-security.php`, `tests/security-regression.sh` | Cover domain selection and fallback, mDNS name filtering and command building, address parsing, publisher start with a fake Avahi command, the new vhost/certificate/unit/installer checks, and `.local` create/delete hosts lines. |
+| `README.md` | Documents mDNS names, manual hosts and `.test` fallbacks, required UDP port 5353, the new configuration keys and the installer changes. |
+
+### Tests
+
+`php tests/unit-security.php` (173 passed), `php tests/license-check.php` (63 passed), `bash tests/security-regression.sh` (103 passed), `bash tests/web-security.sh` (69 passed). All changed PHP files pass `php -l`; `install/install.sh` and `tests/security-regression.sh` pass `bash -n`. Not verified here: real Avahi labels, browser resolution on Windows/macOS/Linux, and a fresh VM install.
+
 ## 2027-01-01 — Release: v0.12.0-m10 tagged, official D-08 passed
 
 Created tag `v0.12.0-m10` on commit `6b251e5` and built the official release tarball `dist/siteanvil-0.12.0-m10.tar.gz` with SHA-256 `45149cb3dbede6994364a0d4053948691817b4fe93eb835f740d625d610e8eff`. Two clean builds gave the same SHA-256.

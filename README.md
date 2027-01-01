@@ -2,11 +2,11 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M10 (database plugin) plus security hardening**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool and one Linux user per site, per-site PHP settings, site log files and disk use on the site page, a modular plugin system, a self-signed SSL plugin, a WordPress core update plugin, a site database page that opens Adminer, and a daily backup of the control plane database work over the same job queue as the CLI. The control plane uses HTTPS. Site vhosts ignore `.htaccess`. WP-CLI and Adminer are pinned. WordPress core and plugin downloads are checksum-verified. See `CHANGELOG.md` for the security patches.
+Status: **M10 (database plugin) plus mDNS site names and security hardening**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool and one Linux user per site, per-site PHP settings, site log files and disk use on the site page, a modular plugin system, a self-signed SSL plugin, a WordPress core update plugin, a site database page that opens Adminer, mDNS `.local` names through Avahi, and a daily backup of the control plane database work over the same job queue as the CLI. The control plane uses HTTPS. Site vhosts ignore `.htaccess`. WP-CLI and Adminer are pinned. WordPress core and plugin downloads are checksum-verified. See `CHANGELOG.md` for the security patches.
 
 ## What works now
 
-- **Web UI** at <https://siteanvil.test>:
+- **Web UI** at <https://siteanvil.local> (also <https://siteanvil.test>):
   - One admin login, session cookie, CSRF token on every form.
   - Dashboard with all sites and the recent jobs.
   - New-site form: name, admin user, admin email, PHP version, plugins.
@@ -18,7 +18,7 @@ Status: **M10 (database plugin) plus security hardening**. Login, dashboard, new
   - Versions page (**Versions**): scan selected sites (one job per site). It stores every plugin and theme with the installed version, the status, and the current version on wordpress.org, and shows a table per kind: Plugins and Themes. Each plugin or theme is a group with its name and title, and the sites that have it are listed under it with status, installed, latest, state (update available, up to date, newer than repo, or not in repo) and scan time. When the Core updates plugin is on, the page also shows a **WordPress core** table and each scan checks the core version of the site too. **Show only updates** filters the tables. The wordpress.org versions are cached for 6 hours in `repo_versions`. A site that was never scanned shows no rows until you scan it.
   - Account page: change your own password (current password, new password twice, 12 characters or more).
   - Layout: a left sidebar with the main pages and the development site list, a top bar with the server short info and quick links, and card panels for the dashboard. The default theme is Dark; System and Light are also in the theme picker. The choice is saved in the browser.
-- `siteanvil site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. It waits for the worker and prints the job log. The WordPress admin password is generated and is not written to the job log or job result. To set one, use WP-CLI on the server as the site user (for example `sudo -u sa-<name>-<hash> wp user update admin --user_pass=... --path=/var/www/html/<slug>`). A failed create rolls itself back.
+- `siteanvil site create <slug>` — makes the database and user, unpacks WordPress, writes `wp-config.php`, installs WordPress, sets permalinks, installs optional plugins, writes the vhost and the hosts line. New sites use `<slug>.local` and are published over mDNS. It waits for the worker and prints the job log. The WordPress admin password is generated and is not written to the job log or job result. To set one, use WP-CLI on the server as the site user (for example `sudo -u sa-<name>-<hash> wp user update admin --user_pass=... --path=/var/www/html/<slug>`). A failed create rolls itself back.
 - `siteanvil site list` and `siteanvil site delete <slug>` — delete also takes `--keep-files` and `--keep-db`.
 - `siteanvil site:vhost <slug>` (or `--all`) — writes the PHP-FPM pool and the vhost from the templates again, tests them, and reloads PHP-FPM and Apache. Use it after a template change or after an upgrade.
 - `siteanvil site stop <slug>` and `siteanvil site start <slug>` — disable or enable the vhost. The files and the database stay in place. A stopped site has the status `stopped`. Add `--all` to stop or start every running or stopped site as one bulk run (one job per site, result page at `/bulk/<id>`).
@@ -33,14 +33,14 @@ Status: **M10 (database plugin) plus security hardening**. Login, dashboard, new
 - `siteanvil backups <slug>` — the backups of one site: id, time, label, size, file.
 - `siteanvil restore <slug> <id|file>` — puts a backup back. Without `--as` it overwrites the site; `--as=<new>` builds a new site from the backup and rewrites the old URL to the new one. An in-place restore makes a safety backup first.
 - `siteanvil backup:prune` — removes backups older than the retention days. The backup job also does this, and a daily cron runs it.
-- `siteanvil plugin install|activate|deactivate|update|remove <site> <plugin...>` — runs one plugin action on one site, item by item, and waits for the result. It prints the run id and the result table address (`https://siteanvil.test/bulk/<id>`). Add `--no-wait` to skip the wait.
+- `siteanvil plugin install|activate|deactivate|update|remove <site> <plugin...>` — runs one plugin action on one site, item by item, and waits for the result. It prints the run id and the result table address (`https://siteanvil.local/bulk/<id>`). Add `--no-wait` to skip the wait.
 - `siteanvil theme install|activate|remove <site> <theme...>` — the same for themes. Removal deletes the files. An active theme is not deleted.
-- `siteanvil versions <site...>` (or `--all`) — scan the plugins and themes of the sites and print a table with the installed version, the latest wordpress.org version and the state. It waits for the scan jobs. The web page is <https://siteanvil.test/versions>.
+- `siteanvil versions <site...>` (or `--all`) — scan the plugins and themes of the sites and print a table with the installed version, the latest wordpress.org version and the state. It waits for the scan jobs. The web page is <https://siteanvil.local/versions>.
 - `siteanvil job:list` and `siteanvil job:show <id>` — the queue and one job with the end of its log.
 - `siteanvil user:create <name>`, `siteanvil user:passwd <name>`, `siteanvil user:list` — control plane logins. Without `--password=` they make a random 20-character password and print it.
-- `siteanvil doctor` — checks PHP extensions, the pinned WP-CLI checksum and version, Apache, PHP-FPM, the control-plane TLS key, that `www-data` can read the config and reach the state database, the state database, MariaDB root socket authentication and a live root login with no password, site tools, schema and pending migrations, the Adminer checksum, config/log/backup permissions, the worker unit user, the release record, and that the old sudo helper and rule are gone. Run it as root for all checks. As `www-data` it gives a limited view: root-only checks show warnings and the exit code stays 0 when nothing failed.
+- `siteanvil doctor` — checks PHP extensions, the pinned WP-CLI checksum and version, Apache, PHP-FPM, the control-plane TLS key, that `www-data` can read the config and reach the state database, the state database, MariaDB root socket authentication and a live root login with no password, site tools, schema and pending migrations, the Adminer checksum, config/log/backup permissions, the worker unit user, the mDNS publisher service, the release record, and that the old sudo helper and rule are gone. Run it as root for all checks. As `www-data` it gives a limited view: root-only checks show warnings and the exit code stays 0 when nothing failed.
 - `siteanvil db:migrate` — applies `sql/*.sql` once each.
-- `install/install.sh` — installs the code, the PHP zip extension, the database and its limited web login, the worker service, the admin login, the `siteanvil.test` vhost, the hosts line, the daily state backup, the daily backup cleanup, and the per-site pools. It removes the old sudo helper and rule if they exist. It runs `doctor` at the end and exits 1 when a check fails.
+- `install/install.sh` — installs the code, the PHP zip extension, Avahi (`avahi-daemon` and `avahi-utils`), the database and its limited web login, the worker service, the mDNS publisher service, the admin login, the `siteanvil.local` and `siteanvil.test` vhost names, the hosts lines, the daily state backup, the daily backup cleanup, and the per-site pools. It removes the old sudo helper and rule if they exist. It runs `doctor` at the end and exits 1 when a check fails.
 
 ## Install
 
@@ -53,7 +53,7 @@ sudo apt-get update
 sudo apt-get install -y apache2 mariadb-server php8.5 libapache2-mod-php8.5 php8.5-mysql php8.5-mbstring php8.5-xml
 ```
 
-The installer adds the PHP zip extension and `php8.5-fpm`, enables the Apache modules, and installs the pinned WP-CLI and Adminer files.
+The installer adds the PHP zip extension, `php8.5-fpm`, `avahi-daemon` and `avahi-utils`, enables the Apache modules, and installs the pinned WP-CLI and Adminer files.
 
 ```bash
 cd ~/siteanvil
@@ -62,7 +62,7 @@ sudo -u www-data php /srv/siteanvil/bin/siteanvil doctor   # optional: web user 
 php bin/siteanvil doctor                                   # uses config/config.php
 ```
 
-The install script also installs `php-fpm` for the server PHP version, enables the Apache `proxy`, `proxy_fcgi`, `ssl`, `headers` and `rewrite` modules, turns off the global `phpX.Y-fpm.conf` Apache handler so the control plane stays on mod_php, and writes the PHP-FPM pool and the vhost of every existing site. It installs pinned WP-CLI 3.0.1 and Adminer 6.3.4 with SHA-256 checks, writes a self-signed control-plane certificate in `/etc/siteanvil/tls/`, and copies only runtime files from the source tree. The first install prints the control plane password for the user `admin`. It is not shown again. To set a new one, sign in, open **Account**, and change it there. Without a browser:
+The install script also installs `php-fpm` for the server PHP version, enables the Apache `proxy`, `proxy_fcgi`, `ssl`, `headers` and `rewrite` modules, turns off the global `phpX.Y-fpm.conf` Apache handler so the control plane stays on mod_php, and writes the PHP-FPM pool and the vhost of every existing site. It installs pinned WP-CLI 3.0.1 and Adminer 6.3.4 with SHA-256 checks, writes a self-signed control-plane certificate for `siteanvil.local` and `siteanvil.test` in `/etc/siteanvil/tls/`, starts Avahi and the `siteanvil-mdns` service, and copies only runtime files from the source tree. The first install prints the control plane password for the user `admin`. It is not shown again. To set a new one, sign in, open **Account**, and change it there. Without a browser:
 
 ```bash
 sudo /srv/siteanvil/bin/siteanvil user:passwd admin
@@ -70,11 +70,12 @@ sudo /srv/siteanvil/bin/siteanvil user:passwd admin
 
 After install:
 
-- Control plane: <https://siteanvil.test>
+- Control plane: <https://siteanvil.local> (also <https://siteanvil.test>)
 - Worker log: `/var/log/siteanvil/worker.log`
+- mDNS log: `/var/log/siteanvil/mdns.log`
 - Job logs: `/var/log/siteanvil/jobs/<id>.log`
 
-The control-plane certificate is self-signed. Your browser shows a warning; accept it for local development. HTTP on port 80 redirects to HTTPS. Existing configs that used the old `http://siteanvil.test` URL are updated by the installer.
+The control-plane certificate is self-signed. Your browser shows a warning; accept it for local development. HTTP on port 80 redirects to HTTPS. Existing configs that used the old `http://siteanvil.test` or `https://siteanvil.test` URL are updated to `https://siteanvil.local` by the installer.
 
 The install script is safe to run again. Run it after every code change, because it copies the code to `/srv/siteanvil`.
 
@@ -112,7 +113,7 @@ To roll back the code, extract the previous release tarball and run its installe
 
 ### Upgrade from WP Dev
 
-If the server ran the earlier name, WP Dev, run the installer once from the project folder. It stops the old worker and removes the old sudo rule, cron job, helper and `wpdev.test` vhost. It copies `/etc/wpdev/config.php`, the old logs and backups to the new paths, and copies the `wpdev` state database into `siteanvil`. The old database, `/srv/wpdev` and `/etc/wpdev` stay in place as a backup. The `/etc/hosts` lines for the sites get the new `# siteanvil:<slug>` marker. Check `https://siteanvil.test` after the upgrade. On a computer that uses this control plane from afar, replace `wpdev.test` with `siteanvil.test` in its hosts file.
+If the server ran the earlier name, WP Dev, run the installer once from the project folder. It stops the old worker and removes the old sudo rule, cron job, helper and `wpdev.test` vhost. It copies `/etc/wpdev/config.php`, the old logs and backups to the new paths, and copies the `wpdev` state database into `siteanvil`. The old database, `/srv/wpdev` and `/etc/wpdev` stay in place as a backup. The `/etc/hosts` lines for the sites get the new `# siteanvil:<slug>` marker. Check `https://siteanvil.local` (or `https://siteanvil.test`) after the upgrade. On a computer that uses this control plane from afar, replace `wpdev.test` with `siteanvil.local` in its hosts file, or use the mDNS name.
 
 ### PHP-FPM pools
 
@@ -126,7 +127,7 @@ Each site runs PHP in its own PHP-FPM pool, not in mod_php. This gives each site
 - `pm.max_children` defaults to 5 (config `fpm.max_children`).
 - PHP errors from the site go to `<site>/logs/error.log`, the same file as before.
 
-The control plane `siteanvil.test` still runs on mod_php, so it keeps working without a pool. The control vhost sets the mod_php handler explicitly, and the installer turns off the global `phpX.Y-fpm.conf` handler. Each site vhost sets its own PHP-FPM socket. Creating a site needs PHP-FPM for the requested PHP version. If `php-fpm` is missing for a version, the create job fails with a clear message and rolls back.
+The control plane vhost still runs on mod_php, so it keeps working without a pool. The control vhost sets the mod_php handler explicitly, and the installer turns off the global `phpX.Y-fpm.conf` handler. Each site vhost sets its own PHP-FPM socket. Creating a site needs PHP-FPM for the requested PHP version. If `php-fpm` is missing for a version, the create job fails with a clear message and rolls back.
 
 To move existing sites to their own pools, run the installer again or:
 
@@ -256,19 +257,29 @@ sudo /srv/siteanvil/bin/siteanvil site:vhost --all
 
 ### Browse from another machine
 
-The install writes `127.0.0.1 siteanvil.test` and one line per site into the **server's** hosts file. If you browse from your own computer, add the same names to your computer's hosts file, with the server's address:
+New sites use `<slug>.local`, and the dashboard uses `siteanvil.local`. Avahi (`avahi-daemon`) and the `siteanvil-mdns` service publish these names on the local network, so other machines on the same network need no hosts file edits. macOS, Windows 10 and newer, and Linux with Avahi resolve `.local` names this way.
 
-```
-192.0.2.10 siteanvil.test blog.test
-```
+The install also writes `127.0.0.1 siteanvil.local`, `127.0.0.1 siteanvil.test` and one `127.0.0.1 <slug>.local` line per site into the **server's** hosts file. Those lines keep local access working and give a manual fallback.
 
-Use `https://siteanvil.test`. The control plane uses a self-signed certificate, so accept the browser warning on each computer. Limit access with a firewall or VPN. Do not open the control plane to the internet.
+Use `https://siteanvil.local` for the control plane and `http://<slug>.local` for a site. The control plane uses a self-signed certificate, so accept the browser warning on each computer.
+
+**When multicast does not reach a client** (routed VLANs, VPNs, guest Wi-Fi, or clients without mDNS), use one of these fallbacks:
+
+- Add the names to the computer's hosts file with the server's address:
+
+  ```
+  192.0.2.10 siteanvil.local blog.local
+  ```
+
+- Or use `.test` names for new sites: set `'mdns' => ['enabled' => false]` in `/etc/siteanvil/config.php`, then run `sudo systemctl restart siteanvil-mdns`. New sites use `sites.domain_suffix` (`test`) again, and you add their names to the computer's hosts file. Existing sites keep their own stored domain.
+
+If a firewall is active on the server, allow UDP port 5353 for the local network. mDNS is link-local: it does not cross routers or many VPN links. Limit access with a firewall or VPN. Do not open the control plane to the internet.
 
 ## Use
 
 ### Web UI
 
-Open <https://siteanvil.test>, sign in, then use **New site**. The form writes a job; the job page shows the log and updates while the worker runs. To remove a site, open it, open **Delete this site**, tick the confirm box and submit.
+Open <https://siteanvil.local>, sign in, then use **New site**. The form writes a job; the job page shows the log and updates while the worker runs. To remove a site, open it, open **Delete this site**, tick the confirm box and submit.
 
 **Account** changes your control plane password. **Theme** in the top bar picks Dark, Light or System; Dark is the default and System follows the operating system.
 
@@ -341,12 +352,17 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 | `backups.min_free_mb` | Free disk space a backup needs (MB); `0` turns the check off | `512` |
 | `paths.wp_cli` | WP-CLI binary | `/usr/local/bin/wp` |
 | `paths.wp_cli_sha256` | Required SHA-256 of the WP-CLI binary | pinned WP-CLI 3.0.1 hash |
-| `web.base_url` | Control-plane URL used in CLI messages | `https://siteanvil.test` |
+| `web.base_url` | Control-plane URL used in CLI messages. The mDNS dashboard name comes from this host when it ends in `.local`. | `https://siteanvil.local` |
 | `paths.apache_sites` | Apache vhost directory | `/etc/apache2/sites-available` |
 | `paths.apachectl`, `paths.a2ensite`, `paths.a2dissite` | Apache tools | `/usr/sbin/...` |
-| `paths.hosts` | Hosts file for the per-site lines | `/etc/hosts` |
+| `paths.hosts` | Hosts file for the dashboard and per-site lines | `/etc/hosts` |
 | `owner.user`, `owner.group` | Fallback owner when not root (local tests); in production the per-site `sa-...` user owns site files and `www-data` is the group | `www-data` |
-| `sites.domain_suffix`, `sites.php_version` | URL suffix and PHP version | `test`, `8.5` |
+| `sites.domain_suffix`, `sites.php_version` | URL suffix when mDNS is off, and PHP version | `test`, `8.5` |
+| `mdns.enabled` | Publish `.local` names with Avahi and use `mdns.suffix` for new sites | `true` |
+| `mdns.suffix` | URL suffix for new sites while mDNS is on; must be `local` or end in `.local` | `local` |
+| `mdns.publish` | Avahi publish command | `/usr/bin/avahi-publish` |
+| `mdns.ip` | Command that names the server's local IPv4 address | `/usr/sbin/ip` |
+| `mdns.interval` | Seconds between mDNS publish checks (1 to 60) | `5` |
 | `fpm.etc` | PHP config root; pool files go in `<etc>/<version>/fpm/pool.d/` | `/etc/php` |
 | `fpm.run_dir` | Socket folder; one socket per site | `/run/php` |
 | `fpm.bin` | PHP-FPM binary prefix (the version is added) | `/usr/sbin/php-fpm` |
@@ -365,7 +381,7 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 - The web app never gets root and there is no sudo helper. The root worker takes jobs from the database and checks the operation allowlist.
 - Each site runs as its own Linux user. The control plane user `www-data` is in the site group only for Apache access and backups.
 - The control plane needs PHP 8.1 or newer; `doctor` checks this. New sites default to PHP 8.5, and `php_version` is stored per site.
-- Sites use `<slug>.test` and one `/etc/hosts` line each.
+- New sites use `<slug>.local` through Avahi mDNS, plus one `/etc/hosts` line for local access. Set `mdns.enabled` to `false` to use `<slug>.test` and the hosts file model.
 - One admin login, stored in the state database.
 - Backups in `/var/backups/siteanvil`, kept 7 days.
 
@@ -381,7 +397,7 @@ sql/                   migrations
 config/                config template and local config
 etc/apache/            vhost templates
 etc/php-fpm/           pool template
-systemd/               worker unit
+systemd/               worker and mDNS publisher units
 plugins/               control plane plugins (one folder each)
 tests/                 security, license and integration tests
 install/install.sh     installer
@@ -400,7 +416,7 @@ CHANGELOG.md           file-by-file change log
 - A session ends after 30 minutes without a request or after 8 hours in total. A password change increases the user `session_version`, so other open sessions must sign in again.
 - The WordPress admin password is generated and is not written to the job log or job result. Set one with WP-CLI as the site user.
 - Site database passwords are in the state database and in `wp-config.php`, not in `.siteanvil.json`. Secrets are removed from logged commands, errors and job results.
-- Job logs and the worker log are `root:www-data` mode `0640` in a `0750` folder. Backups and state backups are root-only (`0700`). State backup temp files are created inside the root-only backup folder.
+- Job logs are `root:www-data` mode `0640` in a `0750` folder. The worker log and the mDNS log are root-only (`0600`). Backups and state backups are root-only (`0700`). State backup temp files are created inside the root-only backup folder.
 - Every POST needs a session with a CSRF token; the session uses strict mode, the cookie is `HttpOnly` and `SameSite=Lax`, and the CSRF token rotates at sign-in. Responses block framing, inline script, base changes and objects, and carry `Cache-Control: no-store`. `App::routeTable()` is the one route list: it sets the login, CSRF and post-login return rules. A unit test fails if a new POST route skips CSRF.
 - Sign-in and account-password checks are rate limited per user name and IP in `login_attempts` (5 failures in 5 minutes). Unknown user names still run a dummy password check. Opening Adminer auto-login is limited to 30 opens per user and IP in 5 minutes.
 - The job queue has 200 queued jobs overall and 10 pending jobs per site. An identical pending job returns the existing job id instead of adding a new row. When the worker starts, jobs left in `running` by an earlier worker become errors with a clear message.
@@ -421,7 +437,7 @@ CHANGELOG.md           file-by-file change log
 - The control plane serves HTTPS with a local self-signed certificate, sends HSTS, and uses `Secure` cookies. HTTP redirects to HTTPS. The certificate is not signed by a public authority. Use it only on a local network or through a VPN.
 - The installer copies only runtime files (`bin`, `src`, `views`, `public`, `plugins`, `sql`, `etc`, `systemd`, `install`, `licenses`, docs, the SBOM and the config example). It removes stale dev files and old AdminerEvo files, and records the version, commit, tag and dirty flag in `/srv/siteanvil/RELEASE`. Release tarballs come only from a clean tagged commit and include a SHA-256 manifest.
 - The PHP built-in server (local tests only) serves only known static files under `public/assets/` and `/favicon.ico`.
-- Do not expose `siteanvil.test` to the internet. It uses a self-signed certificate and one password, with no second factor.
+- Do not expose the control plane (`siteanvil.local` or `siteanvil.test`) to the internet. It uses a self-signed certificate and one password, with no second factor.
 
 ## Tests
 

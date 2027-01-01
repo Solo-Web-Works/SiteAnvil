@@ -15,6 +15,7 @@ use SiteAnvil\JobQueue;
 use SiteAnvil\JobTypes;
 use SiteAnvil\Plugins\PluginManager;
 use SiteAnvil\Plugins\SitePlugins;
+use SiteAnvil\Site\Domain;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
 use SiteAnvil\Site\SitePath;
@@ -648,7 +649,7 @@ final class App
                 'plugins' => '',
                 'php_version' => (string) $this->config->get('sites.php_version'),
             ],
-            'suffix' => (string) $this->config->get('sites.domain_suffix'),
+            'suffix' => Domain::suffix($this->config),
         ]);
     }
 
@@ -716,7 +717,7 @@ final class App
                 'title' => 'New site',
                 'errors' => $errors,
                 'values' => $values,
-                'suffix' => (string) $this->config->get('sites.domain_suffix'),
+                'suffix' => Domain::suffix($this->config),
             ], 422);
 
             return;
