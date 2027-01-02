@@ -19,6 +19,7 @@ use SiteAnvil\Site\Hosts;
 use SiteAnvil\Site\Mdns;
 use SiteAnvil\Site\Meta;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Samba;
 use SiteAnvil\Site\SiteFiles;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Site\SiteUser;
@@ -239,25 +240,58 @@ try {
     chmod($fakeIp, 0755);
     check('mDNS address reads the default-route source', $mdns->address() === '192.0.2.10');
 
+    $sambaDefault = new Config([]);
+    check('Samba path defaults to siteanvil.local/web/<slug>', Samba::unc($sambaDefault, 'blog') === '\\\\siteanvil.local\\web\\blog');
+    check('Samba open link uses the smb scheme', Samba::uri($sambaDefault, 'blog') === 'smb://siteanvil.local/web/blog');
+    $sambaCustom = new Config(['samba' => ['host' => 'files.example', 'share' => 'sites']]);
+    check(
+        'Samba host and share are configurable',
+        Samba::unc($sambaCustom, 'shop') === '\\\\files.example\\sites\\shop'
+            && Samba::uri($sambaCustom, 'shop') === 'smb://files.example/sites/shop'
+    );
+    check(
+        'Samba share link encodes spaces',
+        Samba::uri(new Config(['samba' => ['share' => 'web sites']]), 'blog') === 'smb://siteanvil.local/web%20sites/blog'
+    );
+    check('Samba rejects a bad host', throws(static fn () => Samba::host(new Config(['samba' => ['host' => 'bad host']]))));
+    check('Samba rejects a share with a slash', throws(static fn () => Samba::share(new Config(['samba' => ['share' => 'web/x']]))));
+
     $pubLog = $tmp . '/pub.log';
     $fakePublish = $tmp . '/fake-publish';
-    file_put_contents($fakePublish, "#!/bin/sh\necho \"start \$*\" >> '{$pubLog}'\nexec sleep 30\n");
+    $publisher = "#!/bin/sh\n"
+        . "LOG='{$pubLog}'\n"
+        . "echo \"start \$*\" >> \"\$LOG\"\n"
+        . "trap 'echo \"stop \$*\" >> \"\$LOG\"; exit 0' TERM\n"
+        . "while :; do sleep 0.1; done\n";
+    file_put_contents($fakePublish, $publisher);
     chmod($fakePublish, 0755);
-    $mdns->reconcile(['blog.local', 'dash.local'], '192.0.2.10');
-    $logText = '';
-    for ($i = 0; $i < 40; $i++) {
-        $logText = is_file($pubLog) ? (string) file_get_contents($pubLog) : '';
-        if (substr_count($logText, 'start ') >= 2) {
-            break;
+    $waitPub = static function (callable $done) use ($pubLog): string {
+        $text = '';
+        for ($i = 0; $i < 60; $i++) {
+            $text = is_file($pubLog) ? (string) file_get_contents($pubLog) : '';
+            if ($done($text)) {
+                break;
+            }
+            usleep(50000);
         }
-        usleep(50000);
-    }
+        return $text;
+    };
+    $mdns->reconcile(['blog.local', 'dash.local'], '192.0.2.10');
+    $logText = $waitPub(static fn (string $text): bool => substr_count($text, 'start ') >= 2);
     check(
         'mDNS reconcile starts one publisher per name with the same address',
         str_contains($logText, 'start -a -R blog.local 192.0.2.10')
             && str_contains($logText, 'start -a -R dash.local 192.0.2.10')
     );
+    $mdns->reconcile(['blog.local'], '192.0.2.10');
+    $logText = $waitPub(static fn (string $text): bool => str_contains($text, 'stop -a -R dash.local 192.0.2.10'));
+    check('mDNS reconcile stops a removed site name', str_contains($logText, 'stop -a -R dash.local 192.0.2.10'));
     $mdns->stopAll();
+    $mdnsRestart = new Mdns($mdnsConfig);
+    $mdnsRestart->reconcile(['blog.local', 'dash.local'], '192.0.2.10');
+    $logText = $waitPub(static fn (string $text): bool => substr_count($text, 'start ') >= 4);
+    check('mDNS reconcile starts names again after a restart', substr_count($logText, 'start ') >= 4);
+    $mdnsRestart->stopAll();
 
     // Process output cap and timeout redaction.
     $big = Process::run(['/usr/bin/php', '-r', 'echo str_repeat("x", 2000000);'], null, [], 30);
@@ -349,6 +383,10 @@ try {
     );
     $mdnsUnit = (string) @file_get_contents(dirname(__DIR__) . '/systemd/siteanvil-mdns.service');
     check('mDNS service runs the mdns command as root', str_contains($mdnsUnit, 'siteanvil mdns') && str_contains($mdnsUnit, 'User=root'));
+    check(
+        'mDNS service starts on boot and restarts after failure',
+        str_contains($mdnsUnit, 'WantedBy=multi-user.target') && str_contains($mdnsUnit, 'Restart=on-failure')
+    );
 
     // Session idle and absolute time limits.
     $now = 1_000_000;
@@ -671,6 +709,16 @@ try {
             && str_contains($createSource, 'SiteRollback::run(')
             && str_contains($restoreSourceAll, 'SiteRollback::run(')
             && method_exists(SiteRollback::class, 'run')
+    );
+    check(
+        'site create refuses a name or hosts collision before work starts',
+        str_contains($createSource, 'already exists. Delete it first')
+            && str_contains($createSource, '$hosts->has($domain)')
+    );
+    check(
+        'restore as new uses the mDNS suffix and rewrites the old URL',
+        str_contains($restoreSourceAll, '$domain = Domain::for($config, $asSlug)')
+            && str_contains($restoreSourceAll, 'replaceDomain($config, $log, $path, (string) $source[\'domain\'], $domain)')
     );
     $chownRepeats = [];
     $opFiles = array_merge(glob(dirname(__DIR__) . '/src/Ops/*.php') ?: [], glob(dirname(__DIR__) . '/plugins/*/Ops/*.php') ?: []);

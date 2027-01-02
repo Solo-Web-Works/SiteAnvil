@@ -54,6 +54,10 @@ final class Config
             'ip' => '/usr/sbin/ip',
             'interval' => 5,
         ],
+        'samba' => [
+            'host' => 'siteanvil.local',
+            'share' => 'web',
+        ],
         'backups' => [
             'retention_days' => Retention::DEFAULT_DAYS,
             'max_per_site' => 20,

@@ -5,6 +5,7 @@
 /** @var string $errorLog */
 /** @var string $accessLog */
 /** @var array<string, string> $phpSettings */
+/** @var array{path: string, uri: string}|null $samba */
 /** @var list<array{id: string, title: string, template: string, data: array<string, mixed>}> $pluginPanels */
 ?>
 <h1>
@@ -38,7 +39,17 @@
     <div><dt>Admin user</dt><dd><?= e($site['admin_user']) ?></dd></div>
     <div><dt>Admin email</dt><dd><?= e($site['admin_email']) ?></dd></div>
     <div><dt>Files</dt><dd class="mono"><?= e($site['path']) ?></dd></div>
-    <div><dt>Samba share</dt><dd class="mono"><?= e('\\<server>\web\\' . $site['slug']) ?></dd></div>
+    <div><dt>Samba share</dt><dd>
+        <?php if ($samba !== null): ?>
+        <span class="share-path">
+            <input type="text" class="copy-path mono" value="<?= e($samba['path']) ?>" readonly aria-label="Samba share path">
+            <button type="button" class="btn btn-small btn-quiet" data-copy-text="<?= e($samba['path']) ?>">Copy path</button>
+            <a class="btn btn-small btn-quiet" href="<?= e($samba['uri']) ?>">Open share</a>
+        </span>
+        <?php else: ?>
+        <span class="muted">Set samba.host and samba.share in the config.</span>
+        <?php endif; ?>
+    </dd></div>
     <div><dt>Database</dt><dd class="mono"><?= e($site['db_name']) ?></dd></div>
     <div><dt>DB user</dt><dd class="mono"><?= e($site['db_user']) ?></dd></div>
     <div><dt>Size</dt><dd><?= e(fmt_bytes((int) $site['size_bytes'])) ?></dd></div>

@@ -382,7 +382,13 @@ final class Mdns
             unset($this->children[$name]);
             $this->retryAt[$name] = microtime(true) + 30;
             $detail = $output === '' ? '' : ': ' . Redact::text(substr(trim($output), 0, 400));
-            $this->log("Publisher for {$name} stopped (exit {$code}){$detail}. It will be tried again.");
+            $conflict = $output !== '' && preg_match('/collision|already|in use|exists/i', $output) === 1;
+
+            if ($conflict) {
+                $this->log("mDNS name {$name} conflicts with another host or service{$detail}. It will be tried again.");
+            } else {
+                $this->log("Publisher for {$name} stopped (exit {$code}){$detail}. It will be tried again.");
+            }
         }
     }
 

@@ -753,6 +753,19 @@ h3 { font-size: .92rem; font-weight: 600; margin: 1.2rem 0 .45rem; }
 }
 .facts dd { margin: .15rem 0 0; overflow-wrap: anywhere; }
 
+.share-path { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.share-path .copy-path {
+    flex: 1 1 12rem;
+    min-width: 0;
+    padding: .24rem .45rem;
+    border: 1px solid var(--field-line);
+    border-radius: 6px;
+    background: var(--field);
+    color: var(--ink);
+    font-family: var(--mono-font);
+    font-size: .76rem;
+}
+
 .login { max-width: 26rem; margin: 2.5rem auto; }
 .login h1 { font-size: 1.35rem; }
 .login pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .75rem; overflow-x: auto; font-family: var(--mono-font); }

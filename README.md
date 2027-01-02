@@ -2,7 +2,7 @@
 
 A local control plane for WordPress instances on one Ubuntu server. It creates, lists and removes sites, and it takes backups.
 
-Status: **M10 (database plugin) plus mDNS site names and security hardening**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool and one Linux user per site, per-site PHP settings, site log files and disk use on the site page, a modular plugin system, a self-signed SSL plugin, a WordPress core update plugin, a site database page that opens Adminer, mDNS `.local` names through Avahi, and a daily backup of the control plane database work over the same job queue as the CLI. The control plane uses HTTPS. Site vhosts ignore `.htaccess`. WP-CLI and Adminer are pinned. WordPress core and plugin downloads are checksum-verified. See `CHANGELOG.md` for the security patches.
+Status: **M10 (database plugin) plus mDNS site names, a configurable Samba share path and security hardening**. Login, dashboard, new-site form, job pages with live log, delete with confirm, an account password page, a light/dark/system theme, backups with restore, bulk plugin and theme actions, a plugin and theme version list, site start and stop (one site or many at once), one PHP-FPM pool and one Linux user per site, per-site PHP settings, site log files and disk use on the site page, a modular plugin system, a self-signed SSL plugin, a WordPress core update plugin, a site database page that opens Adminer, mDNS `.local` names through Avahi, and a daily backup of the control plane database work over the same job queue as the CLI. The control plane uses HTTPS. Site vhosts ignore `.htaccess`. WP-CLI and Adminer are pinned. WordPress core and plugin downloads are checksum-verified. See `CHANGELOG.md` for the security patches.
 
 ## What works now
 
@@ -11,7 +11,7 @@ Status: **M10 (database plugin) plus mDNS site names and security hardening**. L
   - Dashboard with all sites and the recent jobs.
   - New-site form: name, admin user, admin email, PHP version, plugins.
   - Job page: state, error text, log tail, and it updates on its own while the job runs.
-  - Site page: URL, paths, database, disk use, a **PHP settings** form (memory limit, max execution time, upload size, post size), a **WordPress core** panel (Check for updates, Update WordPress core), an **SSL (HTTPS)** panel (Enable HTTPS, Renew certificate, Disable HTTPS), the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
+  - Site page: URL, paths, a Samba share path with **Copy path** and **Open share**, database, disk use, a **PHP settings** form (memory limit, max execution time, upload size, post size), a **WordPress core** panel (Check for updates, Update WordPress core), an **SSL (HTTPS)** panel (Enable HTTPS, Renew certificate, Disable HTTPS), the last 80 lines of `logs/error.log` and `logs/access.log`, job history, **Start site** / **Stop site**, **Refresh size**, and delete with a confirm box and the keep options.
   - Plugins page (**Plugins**): every control plane plugin with its version, state and a **Turn on** / **Turn off** button. A plugin that is on can show a panel on each site page. The SSL plugin also has an overview page at `/plugins/ssl`, the Core updates plugin has one at `/plugins/core`, and the Databases plugin adds the **Databases** page in the navigation at `/databases` with each site database and an **Open in Adminer** button that sends a POST with a CSRF token.
   - Backups: **Back up now**, the backup list, and a restore form. Restore can overwrite the site or build a new site from the backup.
   - Bulk page (**Bulk**): pick sites and plugins (install, activate, deactivate, update, remove), themes (install, activate, remove), or **Start or stop sites**. Each site gets one job. The run page shows a table with one row per site and one column per item (for start/stop runs, one State column), and it updates while the jobs run. A failed item does not stop the other items; the job shows an error at the end.
@@ -271,9 +271,73 @@ Use `https://siteanvil.local` for the control plane and `http://<slug>.local` fo
   192.0.2.10 siteanvil.local blog.local
   ```
 
-- Or use `.test` names for new sites: set `'mdns' => ['enabled' => false]` in `/etc/siteanvil/config.php`, then run `sudo systemctl restart siteanvil-mdns`. New sites use `sites.domain_suffix` (`test`) again, and you add their names to the computer's hosts file. Existing sites keep their own stored domain.
+- Put the names in your local DNS server. Unicast DNS does not use `.local` because RFC 6762 reserves `.local` for mDNS. Set `'mdns' => ['enabled' => false]` in `/etc/siteanvil/config.php` and run `sudo systemctl restart siteanvil-mdns` to use `.test` for new sites, then add one wildcard record and the dashboard record to the client network's DNS zone:
 
-If a firewall is active on the server, allow UDP port 5353 for the local network. mDNS is link-local: it does not cross routers or many VPN links. Limit access with a firewall or VPN. Do not open the control plane to the internet.
+  ```
+  *.test          A 192.0.2.10
+  siteanvil.test  A 192.0.2.10
+  ```
+
+  For dnsmasq, one line does this: `address=/.test/192.0.2.10`. In BIND, add `*.test. IN A 192.0.2.10` and `siteanvil.test. IN A 192.0.2.10` to the `test` zone. On Windows DNS, create a `test` forward zone and add those two A records. Existing `.local` sites need hosts lines or multicast forwarding; they do not use this DNS fallback.
+
+- For a routed VLAN or VPN where mDNS is allowed, forward multicast UDP 5353 between the client network and the server network and allow UDP 5353 on the server firewall. Avahi can act as a reflector on a router or Linux host (`enable-reflector=yes` in `/etc/avahi/avahi-daemon.conf`). VPN links often block multicast: use hosts lines or the `.test` wildcard DNS above when they do. Test from the client with `avahi-resolve -4 -n blog.local` (Linux) or `dscacheutil -q host -a name blog.local` (macOS). Windows 10 and newer resolve `.local` through mDNS when the network profile and firewall allow it.
+
+If a firewall is active on the server, allow UDP port 5353 for local clients. mDNS is link-local and does not cross routers by default. Limit access with a firewall or VPN. Do not open the control plane to the internet.
+
+If another machine on the network already uses a site name, Avahi rejects the publish. The mDNS service logs the conflict in `/var/log/siteanvil/mdns.log` and tries again every 30 seconds. Change the site name or stop the other host. A deleted or stopped site loses its mDNS name within one check interval (5 seconds by default). Failed creates roll back before the site becomes running, and a server restart starts `siteanvil-mdns` again from the saved site list. Restore-as-new picks the current new-site suffix and rewrites the WordPress URL and Apache host name.
+
+### Edit over Samba
+
+The site page shows the share path `\\<samba.host>\<samba.share>\<slug>`, a **Copy path** button and an **Open share** link (`smb://...`). **Open share** works in macOS Finder and many Linux file managers; Windows browsers may not open `smb://` links, so use **Copy path** and paste the `\\...` path into File Explorer. Set `samba.host` and `samba.share` in `/etc/siteanvil/config.php`:
+
+```php
+'samba' => [
+    'host' => 'siteanvil.local',
+    'share' => 'web',
+],
+```
+
+The share root must be `paths.webroot` (`/var/www/html`). Site files belong to the site user `sa-<slug19>-<hash8>` and the group `www-data`; folders use mode `0770` and files use mode `0660`. This example `/etc/samba/smb.conf` keeps both the site user and Samba workstation users able to edit the same files:
+
+```ini
+[global]
+    workgroup = WORKGROUP
+    netbios name = SITEANVIL
+    server string = SiteAnvil web root
+
+[web]
+    path = /var/www/html
+    browseable = yes
+    read only = no
+    valid users = @www-data
+    force group = www-data
+    inherit owner = yes
+    create mask = 0660
+    directory mask = 0770
+```
+
+Setup on the server:
+
+```bash
+sudo apt-get install -y samba
+sudo smbpasswd -a keith          # use the workstation login name
+sudo usermod -aG www-data keith  # sign out and back in on the workstation after this
+sudo testparm -s
+sudo systemctl enable --now smbd
+```
+
+`samba.host` must match the name clients use. With Avahi it can be `siteanvil.local`; the Samba host name in `[global]` is separate. Open Samba ports 137, 138, 139 and 445 to local clients only, never to the internet.
+
+**Read/write test from a fresh workstation**
+
+1. Open the share: `\\siteanvil.local\web\blog` (Windows), Finder **Go > Connect to Server** `smb://siteanvil.local/web/blog` (macOS), or `smbclient //siteanvil.local/web -U keith` (Linux).
+2. Create and write a file from the workstation:
+   - Windows PowerShell: `Set-Content \\siteanvil.local\web\blog\samba-write-test.txt 'from windows'`
+   - macOS/Linux shell: `printf 'from workstation\n' > /Volumes/blog/samba-write-test.txt`
+   - Linux `smbclient`: `smbclient //siteanvil.local/web -U keith -c 'cd blog; put samba-write-test.txt'`
+3. Read it back and edit it from the workstation and from the server as the site user, for example `sudo -u sa-<slug19>-<hash8> sh -c 'echo linux-edit >> /var/www/html/blog/samba-write-test.txt'`. Both writes must succeed. Check `stat -c '%U:%G %a'` on the server: the owner is the site user, the group is `www-data`, and the mode is `660`.
+4. Confirm Linux-created build files stay editable: create a file as the site user (the way a build task writes), for example `sudo -u sa-<slug19>-<hash8> sh -c 'echo built > /var/www/html/blog/build-test.txt'`, then open, edit and save it from the workstation. `inherit owner = yes` gives Samba-created files the site folder owner, and the group-write mode gives the Samba user in `www-data` write access.
+5. Remove the test files when done. If a write fails with permission denied, check that the workstation login is in `www-data` (sign out and in after `usermod`) and that the site folder and files are `sa-...:www-data` with modes `0770` and `0660`. Do not use guest access or mode `0777`.
 
 ## Use
 
@@ -328,7 +392,7 @@ php bin/siteanvil job:list
 
 Tracked tests need no root and no public network. They start a private MariaDB in `/tmp`:
 
-- `tests/unit-security.php` — unit checks for `Rules`, `SitePath`, `Redact`, `Hosts`, `Release` pins, session limits, the route table, atomic writes, config defaults, shared site guards, job type and status constants, the payload guard, the audit file, shared helpers and plugin manifest checks.
+- `tests/unit-security.php` — unit checks for `Rules`, `SitePath`, `Redact`, `Hosts`, `Domain`, `Mdns`, `Samba`, `Release` pins, session limits, the route table, atomic writes, config defaults, shared site guards, job type and status constants, the payload guard, the audit file, shared helpers and plugin manifest checks.
 - `tests/license-check.php` — checks third-party notices, license texts, bundled font hashes, the SPDX SBOM and the release build script.
 - `tests/security-regression.sh` — CLI and worker flows: root login probe, path checks, queue, backup and plugin boundaries.
 - `tests/web-security.sh` — web checks with `php -S`: sign-in, headers, CSRF on POST routes, throttle, account change, Adminer gate and audit lines.
@@ -363,6 +427,8 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 | `mdns.publish` | Avahi publish command | `/usr/bin/avahi-publish` |
 | `mdns.ip` | Command that names the server's local IPv4 address | `/usr/sbin/ip` |
 | `mdns.interval` | Seconds between mDNS publish checks (1 to 60) | `5` |
+| `samba.host` | Samba host name in the site share path and `smb://` link | `siteanvil.local` |
+| `samba.share` | Samba share name for `paths.webroot` | `web` |
 | `fpm.etc` | PHP config root; pool files go in `<etc>/<version>/fpm/pool.d/` | `/etc/php` |
 | `fpm.run_dir` | Socket folder; one socket per site | `/run/php` |
 | `fpm.bin` | PHP-FPM binary prefix (the version is added) | `/usr/sbin/php-fpm` |
@@ -382,6 +448,7 @@ The project has no Composer dependency. `src/autoload.php` maps the `SiteAnvil\`
 - Each site runs as its own Linux user. The control plane user `www-data` is in the site group only for Apache access and backups.
 - The control plane needs PHP 8.1 or newer; `doctor` checks this. New sites default to PHP 8.5, and `php_version` is stored per site.
 - New sites use `<slug>.local` through Avahi mDNS, plus one `/etc/hosts` line for local access. Set `mdns.enabled` to `false` to use `<slug>.test` and the hosts file model.
+- The Samba host name and share name are config values (`samba.host`, `samba.share`), not placeholders. Each site page builds the share path and open link from them.
 - One admin login, stored in the state database.
 - Backups in `/var/backups/siteanvil`, kept 7 days.
 

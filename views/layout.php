@@ -34,9 +34,7 @@ $current = static function (string $href, string $prefix = '') use ($path): stri
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
     <link rel="stylesheet" href="/assets/app.css">
     <script src="/assets/theme.js"></script>
-    <?php if (!empty($polling)): ?>
     <script src="/assets/app.js" defer></script>
-    <?php endif; ?>
 </head>
 <body>
 <?php if ($currentUser === null): ?>

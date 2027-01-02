@@ -170,6 +170,13 @@ hasre "dashboard CSP has base-uri none" "base-uri 'none'" "$HDR"
 hasre "dashboard CSP has object-src none" "object-src 'none'" "$HDR"
 has "dashboard has a new site link" 'href="/sites/new"' "$BODY"
 
+# 3a. Site page shows a configurable Samba path with copy and open actions.
+req "$JAR" "$BASE/sites/alpha"
+eq "site page status" "200" "$CODE"
+has "site page shows the default Samba path" '\\siteanvil.local\web\alpha' "$BODY"
+has "site page shows a copy action for the Samba path" 'data-copy-text="\\siteanvil.local\web\alpha"' "$BODY"
+has "site page shows an open-share link" 'href="smb://siteanvil.local/web/alpha"' "$BODY"
+
 # 3a. A running job shows its log before log_path is set at job end.
 $MD "INSERT INTO jobs (type, payload, status, started_at) VALUES ('ping', '{}', 'running', NOW())"
 LOG_JOB="$($MD "SELECT MAX(id) FROM jobs WHERE type='ping' AND status='running'")"

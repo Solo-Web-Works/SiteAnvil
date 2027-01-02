@@ -18,6 +18,7 @@ use SiteAnvil\Plugins\SitePlugins;
 use SiteAnvil\Site\Domain;
 use SiteAnvil\Site\PhpSettings;
 use SiteAnvil\Site\Rules;
+use SiteAnvil\Site\Samba;
 use SiteAnvil\Site\SitePath;
 use SiteAnvil\Support\LogTail;
 
@@ -750,10 +751,21 @@ final class App
         }
 
         $logBase = SitePath::logDir($this->config, $site);
+        $samba = null;
+
+        try {
+            $samba = [
+                'path' => Samba::unc($this->config, $slug),
+                'uri' => Samba::uri($this->config, $slug),
+            ];
+        } catch (\Throwable) {
+            // A bad samba.host or samba.share shows a hint on the page.
+        }
 
         $this->render('site_show', [
             'title' => (string) $site['slug'],
             'site' => $site,
+            'samba' => $samba,
             'backups' => (new Backups($this->pdo))->forInstance((int) $site['id'], 30),
             'jobs' => (new JobQueue($this->pdo))->forInstance((int) $site['id'], 10),
             'errorLog' => $logBase === '' ? '' : LogTail::read($logBase . '/error.log', $logBase, 80),

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-01 — Feature: configurable Samba share path and reach-from-anywhere docs
+
+Site pages no longer show a `<server>` placeholder for the Samba share. The host name and share name come from config, the path has a **Copy path** button and an **Open share** (`smb://`) link. The README now covers wildcard DNS and multicast forwarding for routed VLANs and VPNs, plus Samba setup, permissions, a fresh-workstation read/write test and Linux-created build files. The mDNS daemon now logs a clear conflict message and keeps retrying.
+
+| File | Change |
+|---|---|
+| `src/Config.php` | Adds `samba.host` (`siteanvil.local`) and `samba.share` (`web`) defaults. |
+| `src/Site/Samba.php` | New helper that validates the host and share and builds `\\host\share\slug` and `smb://host/share/slug`. |
+| `src/Web/App.php`, `views/site_show.php`, `views/layout.php` | Passes the Samba path and link to the site page, shows a read-only path with copy and open actions, and loads `app.js` on every page. |
+| `public/assets/app.js`, `public/assets/app.css` | Adds the copy button with a clipboard fallback and selects the path when copy is blocked. |
+| `src/Site/Mdns.php` | Logs name conflicts with a clear message and retries every 30 seconds. |
+| `tests/unit-security.php`, `tests/web-security.sh` | Cover Samba config defaults and validation, path/link output, mDNS stop/restart after deletion or restart, collision guards, restore-as-new domain rewrite and site page HTML. |
+| `README.md` | Documents wildcard DNS, routed VLAN/VPN multicast notes, conflict/restart behavior, Samba setup, permissions and a fresh-workstation read/write test. |
+
+### Tests
+
+`php tests/unit-security.php` (185 passed), `php tests/license-check.php` (63 passed), `bash tests/security-regression.sh` (103 passed), `bash tests/web-security.sh` (73 passed).
+
 ## 2027-01-01 — Fix: service logs root-only after install
 
 `doctor` failed with `log permissions /var/log/siteanvil/worker.log mode 0644 (root-only)` after an install. Systemd opens the `StandardOutput=append` log files itself, so `UMask=0077` on the unit did not make the new files root-only. The installer now creates `worker.log` and `mdns.log` with mode `0600` and owner `root:root`, and fixes an existing file's mode on rerun. `doctor` checks the mDNS log too.
